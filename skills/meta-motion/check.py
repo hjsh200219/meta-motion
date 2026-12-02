@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""렌더 전 검사 두 가지 — `hyperframes lint`·`check` 가 놓치는 것만 더한다(script-to-motion check.mjs·snapshot.mjs --safezone 에서 착안, MIT).
+"""렌더 전 검사 — `hyperframes lint`·`check` 가 놓치는 것만 더한다(script-to-motion check.mjs·snapshot.mjs --safezone 에서 착안, MIT).
 1) 비결정 코드: HyperFrames 렌더는 프레임마다 시각으로 seek 해서 찍으므로, 시계·난수·타이머에 기댄 코드는 프레임·실행마다 그림이 달라진다.
    lint 0.8.162 는 컴포지션 HTML 안의 Math.random·Date.now·new Date·performance.now·crypto.getRandomValues·gsap.utils.random·
    requestAnimationFrame 은 잡지만(2026-11-11 실측), setTimeout/setInterval·gsap.ticker·gsap.delayedCall·scrambleText(플러그인을 등록해도)는
@@ -7,9 +7,11 @@
 2) 쇼츠 안전 영역(세로만): 쇼츠·릴스·틱톡 UI 가 덮는 위·아래·오른쪽 띠에 글자가 들어가는지. `hyperframes check --caption-zone` 이
    띠 하나만 받으므로(여러 번 넘기면 마지막만 쓴다 — 실측) 띠마다 한 번씩 돌린다. 루트 아래 클립마다 가운데 시각을 본다(seeks()).
    caption-zone 은 글자를 담은 상자로 걸므로 글자 rect 로 다시 거른다(classify()). 띠 두께는 LIMITS — 늘 가려지는 곳은 오류, 여유 기준은 경고.
+3) 제목·자막 줄 나눔: 정적 HTML의 여러 낱말로 된 한글 제목·자막에 nowrap이나 공용 도구 사용 흔적이 없으면 경고한다.
    종료 코드 1 = 비결정 코드 오류·안전 영역 오류·검사 실패(--strict 면 경고도).
 실행: python3 motion.py check <프로젝트> [--no-zone] [--strict] [--top 240] [--top-error 120] [--bottom 480] [--bottom-error 320] [--right 120] [--json]"""
 import json, re, subprocess, sys
+from html.parser import HTMLParser
 from pathlib import Path
 
 HF = 'hyperframes@0.8.162'  # build_hf.py·SKILL.md 의 고정 버전과 같게
@@ -69,6 +71,75 @@ def scan(proj):
             for c, rx, sev, in_html, msg in COMPILED:
                 if (in_html or not html) and rx.search(code):
                     out.append({'file': rel, 'line': n, 'code': c, 'severity': sev, 'message': msg, 'text': line.strip()[:120]})
+    return out
+
+
+NOWRAP = re.compile(r'(?:^|;)\s*white-space\s*:\s*nowrap\s*(?:!\s*important\s*)?(?:;|$)', re.I)
+TITLE_OR_CAPTION = re.compile(r'(?:^|[-_\s])(?:title|subtitle|caption|sub)(?:$|[-_\s])', re.I)
+VOID_TAGS = set('area base br col embed hr img input link meta param source track wbr'.split())
+
+
+class _LinebreakHTML(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.stack = []
+        self.targets = []
+        self.styles = []
+        self.uses_helper = False
+
+    def handle_starttag(self, tag, attrs):
+        attrs = {name: value or '' for name, value in attrs}
+        if tag == 'script' and re.search(r'(?:^|/)linebreak\.js(?:[?#]|$)', attrs.get('src', '')):
+            self.uses_helper = True
+        if tag in VOID_TAGS:
+            if tag == 'br': self.handle_data(' ')
+            return
+        selectors = {tag, *('.' + c for c in attrs.get('class', '').split())}
+        if attrs.get('id'): selectors.add('#' + attrs['id'])
+        parent_selectors, parent_nowrap, target = self.stack[-1][1:] if self.stack else (set(), False, None)
+        if target is None and (re.fullmatch(r'h[1-6]', tag) or tag in ('caption', 'figcaption') or '.line' in selectors
+                               or TITLE_OR_CAPTION.search(f"{attrs.get('id', '')} {attrs.get('class', '')}")):
+            target = []
+            self.targets.append((self.getpos()[0], target))
+        nowrap = parent_nowrap or bool(NOWRAP.search(attrs.get('style', '')))
+        self.stack.append((tag, selectors | parent_selectors, nowrap, target))
+
+    def handle_endtag(self, tag):
+        for i in range(len(self.stack) - 1, -1, -1):
+            if self.stack[i][0] == tag:
+                del self.stack[i:]
+                break
+
+    def handle_data(self, data):
+        if not self.stack: return
+        tag, selectors, nowrap, target = self.stack[-1]
+        if tag == 'style':
+            self.styles.append(data)
+        elif tag == 'script':
+            self.uses_helper |= bool(re.search(r'\bKoLineBreak\s*\.\s*(?:apply|lines)\s*\(', data))
+        elif target is not None:
+            target.append((data, selectors, nowrap))
+
+
+def scan_linebreaks(proj):
+    """CSS 계산 없이 인라인 nowrap과 같은 HTML의 단순 선택자, 공용 도구 흔적만 본다."""
+    out = []
+    for f, rel in files(proj):
+        if f.suffix.lower() not in ('.html', '.htm'): continue
+        parser = _LinebreakHTML()
+        parser.feed(f.read_text(encoding='utf-8', errors='replace'))
+        parser.close()
+        if parser.uses_helper: continue
+        css = re.sub(r'/\*.*?\*/', '', '\n'.join(parser.styles), flags=re.S)
+        fixed = {s.strip() for selector, rule in re.findall(r'([^{}]+)\{([^{}]*)\}', css)
+                 if NOWRAP.search(rule) for s in selector.split(',')}
+        for line, chunks in parser.targets:
+            text = ' '.join(''.join(s for s, _, _ in chunks).split())
+            if ' ' not in text or not re.search(r'[가-힣]', text): continue
+            if all(not s.strip() or nowrap or selectors & fixed for s, selectors, nowrap in chunks): continue
+            out.append({'file': rel, 'line': line, 'code': 'auto_linebreak', 'severity': 'warning',
+                        'message': '제목·자막 줄 나눔 확인 — 의미 단위마다 nowrap 또는 KoLineBreak.apply 사용',
+                        'text': text[:120]})
     return out
 
 
@@ -149,8 +220,9 @@ def main(args):
     proj = Path(args[0]).resolve()
     keys = ('--top', '--top-error', '--bottom', '--bottom-error', '--right')
     opt = {args[i][2:].replace('-', '_'): args[i + 1] for i in range(1, len(args) - 1) if args[i] in keys}
-    res = {'determinism': scan(proj), 'skipped': skipped(proj), 'zones': {}}
-    errors = sum(f['severity'] == 'error' or '--strict' in args for f in res['determinism'])  # --strict 면 비결정 코드 경고도 실패
+    res = {'determinism': scan(proj), 'linebreak': scan_linebreaks(proj), 'skipped': skipped(proj), 'zones': {}}
+    findings = res['determinism'] + res['linebreak']
+    errors = sum(f['severity'] == 'error' or '--strict' in args for f in findings)
     wh = size(proj)
     if '--no-zone' not in args and wh:
         seek = seeks((proj / 'index.html').read_text(encoding='utf-8'))
@@ -167,7 +239,7 @@ def main(args):
     if '--json' in args:
         print(json.dumps(res, ensure_ascii=False, indent=1))
     else:
-        for f in res['determinism']:
+        for f in findings:
             print(f"{f['severity']}\t{f['file']}:{f['line']}\t{f['message']}\n\t\t{f['text']}")
         if res['skipped']: print('건너뜀(압축 라이브러리로 봄 — 장면 코드면 줄을 나눠 다시 검사): ' + ' · '.join(res['skipped']))
         for name, z in res['zones'].items():
@@ -177,7 +249,8 @@ def main(args):
                 where = f"위에서 {r.get('top', 0):.0f}px" if name == 'top' else f"아래에서 {wh[1] - r.get('bottom', 0):.0f}px" if name == 'bottom' else f"오른쪽 끝 x={r.get('right', 0):.0f}"
                 print(f"{f['severity']}\t안전 영역 {name}\t{f.get('time', '?')}초 {f.get('selector', '')} 「{f.get('text', '')[:30]}」 {where}")
         zs = ', '.join(f"{n} 오류 {sum(f['severity'] == 'error' for f in z['findings'])}·경고 {sum(f['severity'] == 'warning' for f in z['findings'])}" for n, z in res['zones'].items()) or ('가로라 안 봄' if wh and wh[1] <= wh[0] else '안 봄')
-        print(f"\n비결정 코드 {len(res['determinism'])}건(오류 {sum(f['severity'] == 'error' for f in res['determinism'])}) · 안전 영역 {zs} · "
+        print(f"\n비결정 코드 {len(res['determinism'])}건(오류 {sum(f['severity'] == 'error' for f in res['determinism'])}) · "
+              f"줄 나눔 경고 {len(res['linebreak'])}건 · 안전 영역 {zs} · "
               f"lint·대비·겹침은 npx --yes {HF} check 로 따로", file=sys.stderr)
     sys.exit(1 if errors else 0)
 

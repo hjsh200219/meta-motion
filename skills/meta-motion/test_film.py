@@ -23,7 +23,10 @@ assert all(len(p['name']) <= 48 for p in plan) and all(len(p['desc']) <= 140 for
 # 기록 순서·모양: film/meta 첫 번째, film/script 마지막, scenes.json 에 fonts 없음(한글), palettes 네 색, theirs 1
 w = out['writes']
 assert (w[0]['collection'], w[0]['doc_id']) == ('film', 'meta') and (w[-1]['collection'], w[-1]['doc_id']) == ('film', 'script')
-assert w[-1]['data']['code'] == 'window.CUT = kit.scenes();'
+script = w[-1]['data']['code']
+assert script.endswith('window.CUT = kit.scenes();')
+assert 'KoLineBreak' in script
+assert (film.HERE / 'data' / 'linebreak.js').read_text(encoding='utf-8').strip() in script
 sj = json.loads(next(x for x in w if x['doc_id'] == 'scenes.json')['data']['text'])
 assert 'fonts' not in sj and len(sj['palettes'][0]) == 4 and sj['theirs'] == 1 and sj['width'] == 1080 and sj['height'] == 1920
 assert [s['id'] for s in sj['scenes']] == [p['id'] for p in plan] and all(s['dur'] >= 1 for s in sj['scenes'])
@@ -39,6 +42,8 @@ assert all(os.path.exists(f) for f in out['fonts'])
 # 가로·인트로 없음·템플릿 자동(키워드 분위기)
 o2 = film.build(REC, [3, 3, 3], ratio='가로', intro=0, outro=0)
 assert o2['size'] == [1920, 1080] and [p['id'] for p in o2['plan']][0] == 's1-t03' and o2['template'] in film.fonts.TEMPLATES
+clips_only = film.build({'scenes': [REC['scenes'][0]]}, [3])
+assert clips_only['writes'][-1]['data']['code'] == 'window.CUT = kit.scenes();'
 
 # 한계 — 길이 수 불일치·1초 미만·300초 초과·나쁜 템플릿
 for bad in (lambda: film.build(REC, [3, 3]), lambda: film.build(REC, [0.5, 3, 3]), lambda: film.build(REC, [150, 150, 10]), lambda: film.build(REC, [3, 3, 3], template='없음')):

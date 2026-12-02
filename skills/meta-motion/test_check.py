@@ -1,5 +1,5 @@
 """check.py 검사 — python3 test_check.py (네트워크·브라우저 없음 · 안전 영역 실제 실행은 SKILL.md 의 check 명령으로 따로 확인)."""
-import os, sys, tempfile
+import json, os, subprocess, sys, tempfile
 from pathlib import Path
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import check
@@ -38,6 +38,30 @@ with tempfile.TemporaryDirectory() as td:
     assert check.skipped(p) == ['js/packed.js'], check.skipped(p)  # 이름이 .min/.iife 인 것은 라이브러리가 분명해 알리지 않는다
     sev = {f['code']: f['severity'] for f in check.scan(p)}
     assert sev['timer'] == 'warning' and sev['math_random'] == 'error' and sev['gsap_delayed_call'] == 'warning', sev
+
+# 렌더 전 CLI에서 제목·자막의 명시 줄 나눔 흔적을 확인한다.
+with tempfile.TemporaryDirectory() as td:
+    p = Path(td)
+    (p / 'index.html').write_text('''<style>.fixed-line { white-space: nowrap }</style>
+<h1 class="title" style="word-break:keep-all">2단계 · 파일 끌어 놓기</h1>
+<p class="caption">받은 <b>파일을</b> 이 창 위로 끌어다 놓기</p>
+<p class="caption"><span class="fixed-line">파일을 받아</span><br><span style="white-space:nowrap">여기에 놓기</span></p>
+<h2 style="white-space: nowrap">폭이 넉넉한 한 줄</h2>
+<p class="sub">한줄</p>
+<p>일반 본문은 검사 대상 밖</p>
+<!-- <h1>주석 속 제목</h1> -->
+<script>const html = '<h1>문자열 속 제목</h1>';</script>''', encoding='utf-8')
+    (p / 'scene.html').write_text('''<script src="assets/linebreak.js?v=1"></script>
+<h2 class="title">공용 도구로 적용할 제목</h2>''', encoding='utf-8')
+    (p / 'inline.html').write_text('''<h2 class="title">공용 도구를 부르는 제목</h2>
+<script>KoLineBreak.apply(document.querySelector('.title'));</script>''', encoding='utf-8')
+    cmd = [sys.executable, str(Path(__file__).with_name('motion.py')), 'check', td, '--no-zone', '--json']
+    result = subprocess.run(cmd, capture_output=True, text=True, check=True)
+    findings = json.loads(result.stdout)['linebreak']
+    assert [(f['file'], f['line'], f['severity']) for f in findings] == [
+        ('index.html', 2, 'warning'), ('index.html', 3, 'warning'),
+    ], findings
+    assert subprocess.run([*cmd, '--strict'], capture_output=True).returncode == 1
 
 # 안전 영역 띠(2026-11-11 기준): 위·아래는 경고 두께(위 240·아래 480)로 한 번 돌리고 글자 깊이로 오류(위 120·아래 320)를 가른다
 # 오른쪽은 좋아요·댓글 버튼 열 — 폭 120px, 세로 화면 45%~83% 만

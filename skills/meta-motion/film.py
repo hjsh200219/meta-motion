@@ -104,6 +104,10 @@ def build(rec, durs, template=None, ratio='세로', title='검토 필름', intro
     clips = [p for p in plan if p['mode'] == 'clip']
     if len(clips) > LIMITS['assets']: raise SystemExit('자산 96개 초과')
     stage = 'final' if all(p['mode'] == 'clip' for p in plan) else 'rough'
+    script = SCRIPT
+    if stage == 'rough':
+        # 직접 만드는 장면의 init에서 window.KoLineBreak.apply(el)로 제목·자막을 나눈다.
+        script = (HERE / 'data' / 'linebreak.js').read_text(encoding='utf-8') + '\n' + script
     scenes_json = {'v': 1, 'stage': stage, 'look': f"{pal['name']} — HyperFrames 렌더 클립 검토 필름(템플릿 {tid})",
                    'palettes': [[pal['bg'], pal['band'] or pal['bg'], pal['text'], pal['accent']]], 'theirs': 1,
                    'width': w, 'height': h, 'fps': FPS, 'background': pal['bg'],
@@ -117,7 +121,7 @@ def build(rec, durs, template=None, ratio='세로', title='검토 필름', intro
     writes += [{'op': 'set', 'collection': 'assets', 'doc_id': f, 'data': {'ref': '<upload ref>', 'mime': 'font/otf' if f.endswith('.otf') else 'font/ttf'}} for f in font_files]
     writes += [{'op': 'set', 'collection': 'modules', 'doc_id': 'scenes.json', 'data': {'kind': 'json', 'text': json.dumps(scenes_json, ensure_ascii=False)}},
                {'op': 'set', 'collection': 'modules', 'doc_id': 'base.css', 'data': {'kind': 'css', 'text': base_css(pal, title_face, caption_face)}},
-               {'op': 'set', 'collection': 'film', 'doc_id': 'script', 'data': {'code': SCRIPT}}]
+               {'op': 'set', 'collection': 'film', 'doc_id': 'script', 'data': {'code': script}}]
     ffmpeg = [f'ffmpeg -y -loglevel error -ss {p["start"]} -t {p["dur"]} -i {shlex.quote(source)} -an -c:v libx264 -crf 23 -pix_fmt yuv420p {shlex.quote(p["clip"])}' for p in clips]
     modules = {f"scene-{p['id']}.js": clip_module(p['id'], p['clip']) for p in clips}
     return {'template': tid, 'ratio': ratio, 'size': [w, h], 'total': round(total, 3), 'stage': stage, 'plan': plan, 'writes': writes,

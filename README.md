@@ -105,7 +105,7 @@ python3 skills/meta-motion/motion.py setup --only fish  # 하나만(jev · fish)
 | `recommend <대본.txt>` | 장면별 추천 3개씩과 적합도(Jev) |
 | 옛 명령 `examples`·`example`·`registry`·`registry-add`·`technique` | 그대로 동작(실전 예시 원문은 `example <id>`) |
 | `film <recommend.json> --durs …` | Claude Motion 검토 필름 기록 |
-| `check <프로젝트>` | 렌더 전 검사 — lint 가 놓치는 비결정 코드 + 세로 영상 쇼츠 UI 띠의 글자 |
+| `check <프로젝트>` | 렌더 전 검사 — 비결정 코드 · 제목·자막 줄 나눔 · 세로 영상 쇼츠 UI 띠의 글자 |
 | `verify <영상.mp4> [-v\|-h]` | 렌더 뒤 검사 — 빈 화면·멈춤·검은 처음끝·크기·길이·소리 트랙·음량(-14 LUFS 기준) · 수치 규칙 `references/kit-rules.md` |
 | `technique <단어>` → `technique <번호>` | 표현 기법 참고서(cokacmotion) 찾기 → 노트 전문·소스 경로(기술만 가져간다) |
 
@@ -165,6 +165,7 @@ python3 $M registry caption karaoke && python3 $M show caption-pill-karaoke -v
 
 - 화면 정본은 `skills/meta-motion/preview.html` 하나입니다. KB 페이지와 로컬 화면은 `export_kb.py` 가 여기서 만듭니다.
 - Artifact 로 올릴 때는 `data/` 의 자료 파일과 `posters/` 를 페이지 옆에 함께 올립니다(Artifact CSP 가 외부 영상을 막음).
-- 테스트: `skills/meta-motion` 에서 `for t in test_*.py; do python3 $t; done` · `node test_motion_kit.mjs`
+- 제목·자막 줄 나눔에는 `skills/meta-motion/data/linebreak.js` 의 `KoLineBreak.apply(el)` 을 씁니다.
+- 테스트는 `skills/meta-motion` 에서 `(for t in test_*.py; do python3 "$t" || exit; done)` · `node test_motion_kit.mjs` · `node test_linebreak.mjs`
 
 <sub>2026-10-14 이름 변경: 옛 `motion-prompt`(repo·플러그인·스킬·폴더) → `meta-motion`. 옛 GitHub 주소는 자동으로 이동합니다.</sub>
