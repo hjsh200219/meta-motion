@@ -63,6 +63,37 @@ with tempfile.TemporaryDirectory() as td:
     ], findings
     assert subprocess.run([*cmd, '--strict'], capture_output=True).returncode == 1
 
+# 정적 글 예산은 줄 나눔 도구 사용 여부와 별개로 본다.
+with tempfile.TemporaryDirectory() as td:
+    p = Path(td)
+    (p / 'index.html').write_text('\n'.join([
+        '<script src="assets/linebreak.js"></script>',
+        f'<h1>{"가" * 32}!</h1>',
+        '<div class="body-copy">첫째<br/>둘째<br>셋째</div>',
+        f'<p>{"가" * 16}<br>{"가" * 16}</p>',
+        f'<div class="caption">{"A" * 60}&nbsp;１2!</div>',
+        f'<p>{"가" * 32}<b>漢</b></p>',
+        f'<div class="caption">{"𠮷" * 32}&hellip;</div>',
+        f'<p>앞<script>const text = "{"가" * 40}";</script>뒤</p>',
+        f'<div>{"가" * 40}</div>',
+        f'<div class="caption"><span style="white-space: nowrap">{"가" * 17}</span></div>',
+        '<div class="caption-track">',
+        f'  <div class="caption" data-start="0">{"가" * 20}</div>',
+        f'  <div class="caption" data-start="2">{"나" * 20}</div>',
+        f'  <div class="caption" data-start="4">{"다" * 33}</div>',
+        '</div>',
+    ]), encoding='utf-8')
+    cmd = [sys.executable, str(Path(__file__).with_name('motion.py')), 'check', td, '--no-zone', '--json']
+    result = subprocess.run(cmd, capture_output=True, text=True, check=True)
+    findings = json.loads(result.stdout)['text_budget']
+    assert [(f['file'], f['line'], f['severity']) for f in findings] == [
+        ('index.html', n, 'warning') for n in (2, 3, 6, 7, 10, 14)
+    ], findings
+    assert '32.5' in findings[0]['message'] and '3줄' in findings[1]['message'], findings
+    assert '16' in findings[4]['message'], findings
+    strict = subprocess.run([*cmd, '--strict'], capture_output=True, text=True)
+    assert strict.returncode == 1 and json.loads(strict.stdout)['linebreak'] == [], strict.stdout
+
 # 안전 영역 띠(2026-11-11 기준): 위·아래는 경고 두께(위 240·아래 480)로 한 번 돌리고 글자 깊이로 오류(위 120·아래 320)를 가른다
 # 오른쪽은 좋아요·댓글 버튼 열 — 폭 120px, 세로 화면 45%~83% 만
 z = check.zones(1080, 1920, seek='0.2,0.7')

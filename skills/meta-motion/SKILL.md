@@ -21,6 +21,9 @@ description: 모션그래픽 요청 문장 사전(152종) + prompt-motion.com �
 
 8. **사용법 안내 영상의 실제 앱 화면은 공식 이미지로 만든다** (2026-11-07 사용자 지시 「미러링 쓰지 않고, 공식 이미지 등을 활용」). 「실제 화면으로」 요청이 와도 iPhone 미러링·화면 녹화·기기 원격 조작으로 캡처하지 않는다. 그 서비스 회사의 공식 지원 문서(support.apple.com·support.google.com·cs.kakao.com 등)를 찾아 `python3 $M official <페이지 URL> --out <작업 폴더>/official`(아이콘 빼려면 `--screens-only`)로 이미지를 받는다. 이미지마다 공식 문서가 단 alt 설명이 `official.json` 에 함께 남는다. 언어별 페이지(`/ko-kr/`)를 먼저 찾아 한국어 UI 화면을 쓴다. 버튼 이름은 그 페이지 본문 원문 그대로 쓰고(예: Apple iPhone 은 「코드 교환」·「수동으로 코드 입력」·「교환」), 공식 이미지가 없는 단계는 화면을 지어 그리지 않고 원문 버튼 이름을 글 카드·버튼 모양 칩으로 보여 준다. 공식 이미지는 확대·이동·강조 원(callout)만 더하고 화면 안 글자·배치는 고치지 않는다. 보고에 쓴 페이지 URL·받은 날·장 수를 적는다. 공식 이미지는 그 회사 저작물이다. 받은 사람에게 1:1로 보내는 안내 영상에는 그대로 쓰고, 외부에 공개 게시할 때는 출처(페이지 URL)를 영상이나 게시글에 적는다. 2026-11-07 실측: Apple 한국어 「기프트 카드 사용하기」(support.apple.com/ko-kr/118242) iPhone 화면은 「코드 교환」이 강조된 Apple 계정 화면 1장과 계정 아이콘 1개뿐이었다.
 
+9. **한 화면 글 예산** (2026-12-02 확인) — 새로 읽는 제목·본문·항목은 초당 12자 이하에서 같은 시간에 흐르는 자막의 초당 글자 수를 뺀다. 한 줄 16자·최대 2줄, 한글·한자·가나 1자, 라틴 문자·숫자·공백·문장부호 0.5자, 자막 최소 0.8초. 화면 내내 고정된 제목은 2줄 이내로 두고 처음 보일 때만 예산에 넣는다. 항목은 화면당 3개 이내로 두고 넘치는 내용은 지우지 말고 화면을 늘려 전달한다. [Netflix 한국어 자막 가이드 I.2·I.11·I.15](https://partnerhelp.netflixstudios.com/hc/en-us/articles/216001127-Korean-Timed-Text-Style-Guide), [자막 타이밍 가이드 3항](https://partnerhelp.netflixstudios.com/hc/en-us/articles/360051554394-Timed-Text-Style-Guide-Subtitle-Timing-Guidelines)
+   `data/text-budget.js`의 `KoTextBudget.screenBudget({ texts, seconds, alsoReading })`으로 확인하고 `splitForBudget(items, seconds, { alsoReading })`으로 항목을 나눈다.
+
 ## 쓰는 법
 
 ```bash
@@ -37,7 +40,7 @@ python3 $M order T01 I02 -v --template navy-lime   # 여러 모션을 한 요청
 python3 $M add caption-pill-karaoke --dir <프로젝트> --start 0 --track 2   # 받을 수 있는 항목(레지스트리) 넣기 + host 조각 + 고칠 곳
 python3 $M recommend script.txt    # 대본(빈 줄 = 장면)을 장면별로 나눠 어울리는 모션 3개씩 추천(기본 세로 — 가로는 -h, 기계용 --json) — Jev, 글이 api.typesafe.ai 로 나감
 python3 $M theme [<id>]            # 색·서체 템플릿 목록 / 최종 토큰(fonts.resolve_theme — 카드·미리보기·필름·컴포지션이 같은 값을 쓴다)
-python3 $M check <프로젝트>         # 렌더 전 — lint 가 놓치는 비결정 코드 + 제목·자막 줄 나눔 경고 + 세로 영상 쇼츠 UI 띠의 글자(오류 위 120·아래 320·오른쪽 버튼 열 120 · 경고 위 240·아래 480)
+python3 $M check <프로젝트>         # 렌더 전 — 비결정 코드 + 글 예산·줄 나눔 경고 + 세로 영상 쇼츠 UI 띠의 글자(오류 위 120·아래 320·오른쪽 버튼 열 120 · 경고 위 240·아래 480)
 python3 $M verify <영상.mp4> -v      # 렌더 뒤 — 빈 화면·멈춤(2초+)·검은 처음끝·크기(-v 1080x1920 · -h 1920x1080 · --size)·길이(--dur)·소리 트랙·음량(-14 LUFS 기준) · --no-audio · --strict · --json (kit-rules.md 6절)
 ```
 옛 명령은 그대로 동작한다(출력 같음): `examples`·`example <id>`(실전 예시 찾기·원문 — 원문 보기는 `example` 만), `registry`(레지스트리 영어 찾기·`--type`·`--portrait`), `registry-add`(= `add`), `technique [단어|번호]`(= 기법 `search`·`show`).
@@ -183,7 +186,8 @@ HyperFrames 레지스트리는 세 단계 — ① `python3 build_hf.py`(catalog 
 - `catalog.py` — 카탈로그 하나(모션·기법·템플릿을 같은 꼴 항목으로: id·aliases·kind·title·summary·when·tags·category·actions·provenance·brand·size). `search`·`list`·`show`·`theme` 이 쓴다. 원본 자료 파일은 출처별로 그대로 · `test_catalog.py`(수·겹침·출처·라이선스·브랜드·제외 항목·옛 명령 출력) · 색·서체 해석은 `fonts.resolve_theme` 한곳 · `test_review_fixes.py` — 2026-11-11 Astra(EDB) 지적 회귀 시험
 - `verify.py` — 렌더 뒤 검사(`motion.py verify` · ffmpeg 로 빈 화면·멈춤·검은 처음끝·크기·길이·소리·음량) · `test_verify.py` · `references/kit-rules.md` — GitHub 모션 키트에서 가져온 수치 규칙(2026-11-22)
 - `data/linebreak.js` — 브라우저는 글꼴을 불러온 뒤 폭이 정해진 일반 텍스트 요소에 `KoLineBreak.apply(el, { maxLines })` 를 쓰거나 `maxWidth` 를 직접 준다. 강조 마크업이 있으면 `KoLineBreak.lines(text, { maxWidth, measure, maxLines })` 의 줄에 맞춰 직접 배치한다. 두 함수 모두 `{ lines, fits }` 를 돌려준다(Node는 기본 import·require 지원 · `node test_linebreak.mjs`).
-- `check.py` — 렌더 전 검사(`motion.py check` · 비결정 코드 + 정적 HTML의 한글 제목·자막 줄 나눔 경고(같은 HTML의 nowrap·공용 도구 흔적 확인) + 세로 영상 안전 영역 띠마다 `hyperframes check --caption-zone`) · `test_check.py`
+- `data/text-budget.js` — 브라우저 `KoTextBudget`, Node 기본 import·require. `koChars(text)`는 줄바꿈을 빼고 글자 수를 센다. `screenBudget({ texts, seconds, cps=12, alsoReading=0 })`은 문자열 배열을 받아 `{ chars, limit, ok, minSeconds }`를 돌려준다. 읽을 글이 있으면 0.8초부터 판정하고 남은 읽기 속도가 0이면 `minSeconds`는 `Infinity`다. `splitForBudget(items, seconds, { cps, alsoReading })`은 문자열 배열의 순서를 보존해 `{ screens, warnings }`를 돌려준다. `warnings`의 `index`는 0부터 시작하고, `code`는 `item_lines`(줄 권고 초과) 또는 `item_duration`(단독으로도 시간이 부족해 그 항목만 별도 화면에 둠)이다. 경고에 `chars`, 시간 부족 시 `minSeconds`가 들어간다(`node test_text_budget.mjs`).
+- `check.py` — 렌더 전 검사(`motion.py check` · 비결정 코드 + 정적 HTML 제목·자막·본문의 글 예산(`text_budget`)과 한글 제목·자막의 줄 나눔 경고 + 세로 영상 안전 영역 띠마다 `hyperframes check --caption-zone`). 글 예산은 요소별 글자·명시 줄을 세며 실제 노출 시간과 동적 텍스트는 제작 때 `KoTextBudget`으로 확인한다. `test_check.py`
 - `cokac.py` — 표현 기법 참고서 찾기·읽기(`motion.py technique`) · `build_cokac.py` — 목록 다시 받기(`data/cokac.json` 166편, 노트·소스·그림은 캐시 클론 `~/.cache/meta-motion/cokacmotion` 에서 읽고 repo 에 싣지 않는다 · 150편 미만이면 중단) · `test_cokac.py`
 - `references/script-check.md` — 대본 점검(처음 듣는 사람 기준) · `references/art-director.md` — 미술감독 채점. 두 문서와 `check.py` 는 script-to-motion(https://github.com/kstost/script-to-motion, MIT © 2026 kstost, 커밋 b791213)의 script-writing.md §0b·elevate.md·check.mjs·snapshot.mjs --safezone 에서 착안해 이 스킬에 맞게 다시 썼다(코드는 옮기지 않음). 기법 목록은 cokacmotion(https://github.com/kstost/cokacmotion, MIT © 2026 kstost, 커밋 c417b16). 라이선스 원문은 `licenses/MIT-script-to-motion.txt`·`licenses/MIT-cokacmotion.txt`
 - `official.py` — 공식 지원 문서 이미지 받기(`motion.py official` · alt·출처를 `official.json` 에) · `test_official.py`

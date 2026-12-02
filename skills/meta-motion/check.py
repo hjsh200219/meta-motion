@@ -8,9 +8,11 @@
    띠 하나만 받으므로(여러 번 넘기면 마지막만 쓴다 — 실측) 띠마다 한 번씩 돌린다. 루트 아래 클립마다 가운데 시각을 본다(seeks()).
    caption-zone 은 글자를 담은 상자로 걸므로 글자 rect 로 다시 거른다(classify()). 띠 두께는 LIMITS — 늘 가려지는 곳은 오류, 여유 기준은 경고.
 3) 제목·자막 줄 나눔: 정적 HTML의 여러 낱말로 된 한글 제목·자막에 nowrap이나 공용 도구 사용 흔적이 없으면 경고한다.
+4) 한 화면 글 예산: 정적 제목·자막·본문 요소에서 32자 상당, 명시 줄 2개, 확인 가능한 한 줄 16자 상당을 넘으면 경고한다.
    종료 코드 1 = 비결정 코드 오류·안전 영역 오류·검사 실패(--strict 면 경고도).
 실행: python3 motion.py check <프로젝트> [--no-zone] [--strict] [--top 240] [--top-error 120] [--bottom 480] [--bottom-error 320] [--right 120] [--json]"""
 import json, re, subprocess, sys
+import unicodedata
 from html.parser import HTMLParser
 from pathlib import Path
 
@@ -76,7 +78,11 @@ def scan(proj):
 
 NOWRAP = re.compile(r'(?:^|;)\s*white-space\s*:\s*nowrap\s*(?:!\s*important\s*)?(?:;|$)', re.I)
 TITLE_OR_CAPTION = re.compile(r'(?:^|[-_\s])(?:title|subtitle|caption|sub)(?:$|[-_\s])', re.I)
+BODY_TEXT = re.compile(r'(?:^|[-_\s])body(?:[-_](?:copy|text))?(?:$|\s)', re.I)
+HTML_SPACE = re.compile(r'[\t\n\f\r ]+')
 VOID_TAGS = set('area base br col embed hr img input link meta param source track wbr'.split())
+CHARS_PER_LINE = 16
+MAX_LINES = 2
 
 
 class _LinebreakHTML(HTMLParser):
@@ -91,16 +97,21 @@ class _LinebreakHTML(HTMLParser):
         attrs = {name: value or '' for name, value in attrs}
         if tag == 'script' and re.search(r'(?:^|/)linebreak\.js(?:[?#]|$)', attrs.get('src', '')):
             self.uses_helper = True
+        parent_selectors, parent_nowrap, target = self.stack[-1][1:] if self.stack else (set(), False, None)
         if tag in VOID_TAGS:
-            if tag == 'br': self.handle_data(' ')
+            if tag == 'br' and target is not None:
+                target[2].append(('\n', set(), False))
             return
         selectors = {tag, *('.' + c for c in attrs.get('class', '').split())}
         if attrs.get('id'): selectors.add('#' + attrs['id'])
-        parent_selectors, parent_nowrap, target = self.stack[-1][1:] if self.stack else (set(), False, None)
-        if target is None and (re.fullmatch(r'h[1-6]', tag) or tag in ('caption', 'figcaption') or '.line' in selectors
-                               or TITLE_OR_CAPTION.search(f"{attrs.get('id', '')} {attrs.get('class', '')}")):
-            target = []
-            self.targets.append((self.getpos()[0], target))
+        names = f"{attrs.get('id', '')} {attrs.get('class', '')}"
+        # 자막 트랙 안에서도 시작 시각이 있는 자막은 개별 요소다.
+        if target is None or not target[1] or 'data-start' in attrs:
+            linebreak = bool(re.fullmatch(r'h[1-6]', tag) or tag in ('caption', 'figcaption')
+                             or '.line' in selectors or TITLE_OR_CAPTION.search(names))
+            if linebreak or tag in ('p', 'li') or BODY_TEXT.search(names):
+                target = (self.getpos()[0], linebreak, [])
+                self.targets.append(target)
         nowrap = parent_nowrap or bool(NOWRAP.search(attrs.get('style', '')))
         self.stack.append((tag, selectors | parent_selectors, nowrap, target))
 
@@ -118,29 +129,64 @@ class _LinebreakHTML(HTMLParser):
         elif tag == 'script':
             self.uses_helper |= bool(re.search(r'\bKoLineBreak\s*\.\s*(?:apply|lines)\s*\(', data))
         elif target is not None:
-            target.append((data, selectors, nowrap))
+            target[2].append((HTML_SPACE.sub(' ', data), selectors, nowrap))
 
 
-def scan_linebreaks(proj):
-    """CSS 계산 없이 인라인 nowrap과 같은 HTML의 단순 선택자, 공용 도구 흔적만 본다."""
-    out = []
+def _ko_chars(text):
+    """정적 HTML용 글자 수. data/text-budget.js와 같은 기준을 쓴다."""
+    total = 0
+    for char in unicodedata.normalize('NFC', text):
+        category = unicodedata.category(char)
+        if char in '\r\n' or category.startswith('M') or category == 'Cf':
+            continue
+        latin = 'LATIN' in unicodedata.name(char, '') and category.startswith('L')
+        total += 0.5 if latin or category[0] in 'NPZ' or char.isspace() else 1
+    return total
+
+
+def _budget_overflow(source, nowrap):
+    lines = [HTML_SPACE.sub(' ', part).strip(' ') for part in source.split('\n')]
+    while lines and not lines[-1]:
+        lines.pop()
+    if not lines:
+        return None
+    widths = [_ko_chars(line) for line in lines]
+    total = sum(widths)
+    if total > CHARS_PER_LINE * MAX_LINES:
+        return f'{total:g}자 상당(최대 {CHARS_PER_LINE * MAX_LINES}자)'
+    if len(lines) > MAX_LINES:
+        return f'명시 줄 {len(lines)}줄(최대 {MAX_LINES}줄)'
+    if (len(lines) == MAX_LINES or nowrap) and max(widths) > CHARS_PER_LINE:
+        return f'한 줄 {max(widths):g}자 상당(줄당 {CHARS_PER_LINE}자)'
+    return None
+
+
+def scan_text(proj):
+    """정적 글 길이와 줄 나눔을 검사한다. CSS는 인라인 nowrap과 같은 HTML의 단순 선택자만 본다."""
+    linebreaks = []
+    budgets = []
     for f, rel in files(proj):
         if f.suffix.lower() not in ('.html', '.htm'): continue
         parser = _LinebreakHTML()
         parser.feed(f.read_text(encoding='utf-8', errors='replace'))
         parser.close()
-        if parser.uses_helper: continue
         css = re.sub(r'/\*.*?\*/', '', '\n'.join(parser.styles), flags=re.S)
         fixed = {s.strip() for selector, rule in re.findall(r'([^{}]+)\{([^{}]*)\}', css)
                  if NOWRAP.search(rule) for s in selector.split(',')}
-        for line, chunks in parser.targets:
-            text = ' '.join(''.join(s for s, _, _ in chunks).split())
+        for line, linebreak, chunks in parser.targets:
+            source = ''.join(s for s, _, _ in chunks)
+            text = ' '.join(source.split())
+            nowrap = all(not s.strip() or inline or selectors & fixed for s, selectors, inline in chunks)
+            if overflow := _budget_overflow(source, nowrap):
+                budgets.append({'file': rel, 'line': line, 'code': 'text_budget', 'severity': 'warning',
+                                'message': f'한 화면 글 예산 초과 — {overflow}. 줄을 다시 나누거나 화면을 추가하세요.',
+                                'text': text[:120]})
+            if not linebreak or parser.uses_helper or nowrap: continue
             if ' ' not in text or not re.search(r'[가-힣]', text): continue
-            if all(not s.strip() or nowrap or selectors & fixed for s, selectors, nowrap in chunks): continue
-            out.append({'file': rel, 'line': line, 'code': 'auto_linebreak', 'severity': 'warning',
-                        'message': '제목·자막 줄 나눔 확인 — 의미 단위마다 nowrap 또는 KoLineBreak.apply 사용',
-                        'text': text[:120]})
-    return out
+            linebreaks.append({'file': rel, 'line': line, 'code': 'auto_linebreak', 'severity': 'warning',
+                               'message': '제목·자막 줄 나눔 확인 — 의미 단위마다 nowrap 또는 KoLineBreak.apply 사용',
+                               'text': text[:120]})
+    return linebreaks, budgets
 
 
 def size(proj):
@@ -220,8 +266,9 @@ def main(args):
     proj = Path(args[0]).resolve()
     keys = ('--top', '--top-error', '--bottom', '--bottom-error', '--right')
     opt = {args[i][2:].replace('-', '_'): args[i + 1] for i in range(1, len(args) - 1) if args[i] in keys}
-    res = {'determinism': scan(proj), 'linebreak': scan_linebreaks(proj), 'skipped': skipped(proj), 'zones': {}}
-    findings = res['determinism'] + res['linebreak']
+    linebreaks, budgets = scan_text(proj)
+    res = {'determinism': scan(proj), 'linebreak': linebreaks, 'text_budget': budgets, 'skipped': skipped(proj), 'zones': {}}
+    findings = res['determinism'] + linebreaks + budgets
     errors = sum(f['severity'] == 'error' or '--strict' in args for f in findings)
     wh = size(proj)
     if '--no-zone' not in args and wh:
@@ -250,7 +297,7 @@ def main(args):
                 print(f"{f['severity']}\t안전 영역 {name}\t{f.get('time', '?')}초 {f.get('selector', '')} 「{f.get('text', '')[:30]}」 {where}")
         zs = ', '.join(f"{n} 오류 {sum(f['severity'] == 'error' for f in z['findings'])}·경고 {sum(f['severity'] == 'warning' for f in z['findings'])}" for n, z in res['zones'].items()) or ('가로라 안 봄' if wh and wh[1] <= wh[0] else '안 봄')
         print(f"\n비결정 코드 {len(res['determinism'])}건(오류 {sum(f['severity'] == 'error' for f in res['determinism'])}) · "
-              f"줄 나눔 경고 {len(res['linebreak'])}건 · 안전 영역 {zs} · "
+              f"줄 나눔 경고 {len(linebreaks)}건 · 글 예산 경고 {len(budgets)}건 · 안전 영역 {zs} · "
               f"lint·대비·겹침은 npx --yes {HF} check 로 따로", file=sys.stderr)
     sys.exit(1 if errors else 0)
 
