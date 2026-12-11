@@ -45,7 +45,8 @@ def url(code):
     c, k = load()['items'][code], kit_of(code)
     path, _, a = c['path'].partition('#')
     tree = c['kit'] == 'claude-animation-skills' or not re.search(r'\.[A-Za-z0-9]+$', path)  # 폴더(tegaki 서체 폴더 등)는 tree
-    return f"{k['source']}/{'tree' if tree else 'blob'}/{k['commit'][:7]}/{path}{'#' + a if re.fullmatch(r'L\d+', a) else ''}"
+    anchor = '#' + a if re.fullmatch(r'L\d+', a) else ''  # f-string 안 백슬래시는 파이썬 3.12부터 — 이 맥 python3 은 3.11(2026-12-11 릴스 렌더에서 카탈로그 추천이 매번 SyntaxError)
+    return f"{k['source']}/{'tree' if tree else 'blob'}/{k['commit'][:7]}/{path}{anchor}"
 
 
 def sync(kit=None):
