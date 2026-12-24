@@ -238,7 +238,7 @@ def main(argv):
     flags = [a for a in argv if a in FLAG_RATIO]; argv = [a for a in argv if a not in FLAG_RATIO]
     cmd, rest = (argv[0] if argv else ''), argv[1:]
     if cmd.startswith('--'): cmd, rest = '', argv   # 인자 없이 옵션만(--port·--no-open) — KB 화면 띄우기
-    opt = {'tool': 'auto', 'ratio': FLAG_RATIO[flags[-1]] if flags else '가로', 'color': '', 'file': '', 'simple': False, 'template': '', 'kind': ''}; vals, args = {}, []
+    opt = {'tool': 'auto', 'ratio': FLAG_RATIO[flags[-1]] if flags else '가로', 'color': '', 'file': '', 'simple': False, 'template': '', 'mix': '', 'kind': ''}; vals, args = {}, []
     it = iter(rest)
     for a in it:
         if a == '--simple': opt['simple'] = True
@@ -248,9 +248,9 @@ def main(argv):
         else: args.append(a)
     theme = None
     if opt['template']:  # 색·서체는 한곳(fonts.resolve_theme)에서 — 사용자 색 문장 > 템플릿
-        import fonts; theme = fonts.resolve_theme(opt['template'], opt['color'] or None)
+        import fonts; theme = fonts.resolve_theme(opt['template'], opt['color'] or None, opt['mix'] or None)
     g = {'ratio': RATIO.get(opt['ratio'], opt['ratio']), 'color': theme['color'] if theme else opt['color'], 'file': opt['file']}
-    tokens = (lambda th: f"\n[색 토큰] 템플릿 {th['template']}({th['name']}) — " + ' · '.join(f"{k} {v}" for k, v in th['tokens'].items() if v not in (None, False))
+    tokens = (lambda th: f"\n[색 토큰] 템플릿 {th['template']}({th['name']}){' · 색 조합 ' + th['mix'] if th.get('mix') else ''} — " + ' · '.join(f"{k} {v}" for k, v in th['tokens'].items() if v not in (None, False))
               + f" · 제목 서체 {th['title_font']['name']} {th['title_font']['weight']} · 자막 서체 {th['caption_font']['name']} {th['caption_font']['weight']}"
               + " (카드 사양의 배경·글자 hex 보다 이 값이 우선 · 구성·움직임은 카드대로)")(theme) if theme else ''
     pre = TOOLS.get(opt['tool'], TOOLS['auto'])
@@ -285,7 +285,7 @@ def main(argv):
             if it and it['kind'] == 'technique':
                 import cokac; idx = cokac.load(); return cokac.show(idx, cokac.pick(idx, it['id']))
             if it and it['kind'] == 'theme':
-                import fonts, json; return print(json.dumps(fonts.resolve_theme(it['id'], opt['color'] or None), ensure_ascii=False, indent=1))
+                import fonts, json; return print(json.dumps(fonts.resolve_theme(it['id'], opt['color'] or None, opt['mix'] or None), ensure_ascii=False, indent=1))
         c = card(key)
         gc = {**g, 'ratio': fixed_ratio(c) or g['ratio']}  # 크기가 고정된 애니메이션 스킬은 그 크기로(고른 비율과 원본 크기가 한 문장에 섞이지 않게)
         print((simple(pre, c, vals, gc) if opt['simple'] or not c['dx'] else detail(pre, c, vals, gc)) + credit(c) + tokens)
@@ -321,8 +321,10 @@ def main(argv):
         import hf; hf.main(['add'] + rest)
     elif cmd == 'theme':  # 색·서체 템플릿 — 인자 없으면 목록, id 를 주면 최종 토큰(fonts.resolve_theme)
         import catalog, fonts, json
-        if args: print(json.dumps(fonts.resolve_theme(args[0], opt['color'] or None), ensure_ascii=False, indent=1))
+        if args: print(json.dumps(fonts.resolve_theme(args[0], opt['color'] or None, opt['mix'] or None), ensure_ascii=False, indent=1))
         else: print('\n'.join(map(catalog.line, catalog.items('theme'))))
+    elif cmd == 'mixes':  # 색 조합 637종 — 템플릿 서체 위에 색만 갈아 끼운다(--mix <id>)
+        import fonts; fonts.main(['fonts.py', 'mixes', *args])
     elif cmd in ('registry', 'registry-add'):  # HyperFrames 공식 레지스트리 — 찾기는 저장 목록, 넣기는 npx
         import hf; hf.main((['add'] if cmd == 'registry-add' else ['search']) + rest)
     elif cmd == 'official':  # 사용법 안내 영상의 실제 앱 화면 = 공식 지원 문서 이미지(미러링·화면 녹화 대신)
@@ -356,6 +358,7 @@ def main(argv):
   check <프로젝트> [--no-zone] [--strict] [--top 240] [--top-error 120] [--bottom 480] [--bottom-error 320] [--right 120] [--json]  렌더 전 검사 — 비결정 코드 + 글 예산·줄 나눔 경고 + 세로 영상 쇼츠 UI 띠의 글자
   verify <영상.mp4> [-v|-h|--size 1080x1920] [--dur 초] [--no-audio] [--strict] [--json]  렌더 뒤 검사 — 빈 화면·멈춤·검은 처음끝·크기·길이·소리 트랙·음량(-14 LUFS)
   technique [단어…|번호] [--group 분류]  (옛 명령) 표현 기법만 찾기·노트 전문 — search·show 와 같은 자료(⛔ 기술만 가져간다 · MIT kstost)
+  mixes [분위기]                 색 조합 637종 — show·order·theme·film 에 --mix <id> 로 얹는다(서체는 템플릿)
   film <recommend.json|-> --durs 3.2,5.1,… [--template <id>] [-v|-h] [--out 폴더]  Claude Motion 검토 필름 기록(scenes.json·base.css·클립 장면·split.sh·plan) — 렌더는 HyperFrames, 검토·댓글은 Motion
 옵션: -v 세로 9:16 · -h 가로 16:9 · --ratio 가로|세로|정사각|없음 (기본 가로) · --color "남색과 노랑" · --file video.mp4 · --tool auto|claude|codex''')
 

@@ -98,4 +98,56 @@ with contextlib.redirect_stdout(buf):
 d = json.loads(buf.getvalue())
 assert set(d["templates"]) == set(TEMPLATES) and d["min_conf"] == TEMPLATE_MIN_CONF
 assert all(os.path.isabs(f["src"]) and os.path.exists(f["src"]) for f in d["catalog"].values())
+
+# 색 조합 637종(data/color_mixes.json) — 템플릿 18종 위에 색만 갈아 끼우는 층
+import fonts
+mixes = fonts.load_mixes()
+assert len(mixes) == 637 and sum(m["pick"] for m in mixes.values()) == 48 and all(k.startswith("mix-") for k in mixes)
+assert not set(mixes) & set(TEMPLATES) and len(TEMPLATES) == 18 and set(d["templates"]) == set(TEMPLATES)   # 발행 릴스가 읽는 templates 는 그대로다
+usable = {k for k, m in mixes.items() if fonts.mix_usable(m)}
+assert {mixes[k]["mood"] for k in usable} == set(fonts.MIX_MOOD) and len(usable) > 400
+for k in usable:   # 자동으로 고르는 것은 위 템플릿과 같은 대비 기준을 넘는다
+    t = fonts.mix_tokens(mixes[k])
+    assert t["bg"] == t["band"] == mixes[k]["colors"][0], k
+    assert cr(t["text"], t["bg"]) >= 7 and cr(t["accent"], t["bg"]) >= 4.5 and cr(t["sub"], t["bg"]) >= 4.5 and cr(t["on_accent"], t["accent_shape"]) >= 4.5, (k, t)
+# 서체·배율은 템플릿, 색은 조합 · 사용자 색 문장은 여전히 먼저다
+base, th = fonts.resolve_theme("navy-lime"), fonts.resolve_theme("navy-lime", mix="mix-deep-042")
+assert th["title_font"] == base["title_font"] and th["mix"] == "mix-deep-042" and "mix" not in base
+assert th["tokens"]["bg"] == "#0B3B3C" and th["tokens"]["accent_shape"] == "#FF6A2B" and "주황" in th["color"]
+assert fonts.resolve_theme("navy-lime", color="빨강과 흰색", mix="mix-deep-042")["color"] == "빨강과 흰색"
+assert fonts.resolve_theme("navy-lime+mix-deep-042") == th                                              # 템플릿 id 만 넘기는 경로(스타일 카드)용 합친 표기
+import build_herk
+assert build_herk.theme_of("navy-lime+mix-deep-042")[1] == th["tokens"]["accent"] and build_herk.deep_of("navy-lime+mix-deep-042")[0] == "#041718"
+for bad in (("photo-cyan-quiz", "mix-deep-042"), ("navy-lime", "mix-없음")):   # 사진 위 글자 템플릿은 외곽선 색이라 갈지 않는다
+    try:
+        fonts.resolve_theme(bad[0], mix=bad[1]); raise AssertionError(bad)
+    except SystemExit:
+        pass
+# pick: 인자가 없으면 예전 그대로 · auto 는 분위기 안에서 최근에 안 쓴 것 · 같은 시리즈는 같은 조합
+r = pick("신고 절차와 수수료 안내", use_jev=False)
+assert "mix" not in r and r["palette"] == TEMPLATES[r["template"]]
+a = pick("신고 절차와 수수료 안내", use_jev=False, mix="auto")
+assert a["mix"] in usable and a["palette"]["bg"] == mixes[a["mix"]]["colors"][0] and a["file"] == r["file"] and a["mix_how"] == "tone"
+assert a["mix"] == pick("신고 절차와 수수료 안내", use_jev=False, mix="auto")["mix"] and len(a["mix_candidates"]) == 3
+record("mix-1", a["template"], "안내", title="안내 1", series="guide", mix=a["mix"])
+assert pick("신고 절차와 수수료 안내", use_jev=False, mix="auto")["mix"] != a["mix"]                    # 방금 쓴 조합은 건너뛴다
+s = pick("전혀 다른 글", use_jev=False, series="guide", mix="auto")
+assert s["mix"] == a["mix"] and s["mix_how"] == "series:mix-1"
+assert pick("전혀 다른 글", use_jev=False, series="guide")["palette"] == TEMPLATES[a["template"]]        # auto 를 안 준 호출은 조합을 모른다
+assert pick("오늘의 AI 소식 셋째", use_jev=False, series="ai-daily", mix="auto").get("mix") is None         # 색 조합 없이 이어 온 시리즈는 색을 바꾸지 않는다
+assert pick("글", use_jev=False, template_id="photo-cyan-quiz", mix="auto").get("mix") is None
+assert pick("글", use_jev=False, template_id="navy-lime", mix="mix-blue-001")["mix_how"] == "user"
+seen = {}
+class FakeJev:
+    choice = staticmethod(lambda ins, crit: crit)
+    def ask(self, text, q, timeout_s=60): seen.update(q); return q
+    def choice_of(self, a, k): return ({"tone": "info", "template": "navy-lime", "mood": "deep"}.get(k), 0.9)
+real, fonts.load_jev = fonts.load_jev, lambda: FakeJev()
+j = pick("와인 살롱 이야기", mix="auto"); assert j["mix"].startswith("mix-deep-") and j["mix_how"] == "jev" and set(seen["mood"]) == set(fonts.MIX_MOOD)
+seen.clear(); pick("와인 살롱 이야기"); assert "mood" not in seen                                           # 발행 릴스 호출은 질문도 그대로다
+fonts.load_jev = real
+buf = io.StringIO()
+with contextlib.redirect_stdout(buf):
+    assert main(["fonts.py", "mixes", "deep"]) == 0
+assert buf.getvalue().count("mix-deep-") == 96
 print('ok')

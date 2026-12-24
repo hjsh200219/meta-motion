@@ -8,7 +8,7 @@ meta-motion 색·서체 템플릿으로 바꿔 쓰는 도구. 원본 LICENSE 「
 원본은 싣지 않고 고정 커밋 캐시(~/.cache/meta-motion/herk-edit-kit, style-library 만 받는 부분 클론)에서 읽는다.
 실행: python3 build_herk.py sync                        캐시 맞추기(790MB repo 중 style-library·licenses 만)
       python3 build_herk.py list                        카드 목록(registry.json)
-      python3 build_herk.py card <코드> --out <폴더> [--template <id>] [k=값 …]   쓸 컴포지션 한 장(토큰·서체·칸 바꾼 HTML + fonts/)"""
+      python3 build_herk.py card <코드> --out <폴더> [--template <id>] [--mix <색 조합 id>] [k=값 …]   쓸 컴포지션 한 장(토큰·서체·칸 바꾼 HTML + fonts/)"""
 import json, re, shutil, subprocess, sys
 from pathlib import Path
 
@@ -582,7 +582,9 @@ def main(a):
             miss = [f"{f['k']}({f['label']})" for f in it['fields'] if not f.get('opt') and f['k'] not in vals]
             if miss: sys.exit('필수 칸이 빠졌다: ' + ', '.join(miss))
         if it: vals = vals_of(it, vals)  # 칸을 하나도 안 주면 카드 예시값으로(미리보기)
-        p, cid = write(by[a[1]], vals, opt['out'], opt.get('template'))
+        tpl = opt.get('template')
+        if opt.get('mix'): tpl = f"{tpl or STYLE[by[a[1]]['style']][1]}+{opt['mix']}"
+        p, cid = write(by[a[1]], vals, opt['out'], tpl)
         return print(f'{p}\n host 에: <div id="{cid}" class="clip" data-composition-id="{cid}" data-composition-src="compositions/{p.name}" '
                      f'data-start="0" data-duration="<초>" data-track-index="0" data-width="1920" data-height="1080"></div>')
     sys.exit(__doc__)

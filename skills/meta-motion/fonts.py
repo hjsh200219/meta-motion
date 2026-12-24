@@ -26,11 +26,14 @@
   python3 fonts.py history [N]                               # 최근 이력(기본 200건) · --history <파일> 로 원장 바꾸기
   python3 fonts.py templates                                 # 템플릿·서체 카탈로그 JSON(서체 파일 절대 경로 포함 · Jev·설치 없음)
   python3 fonts.py pick script.txt --font jua                # 서체만 바꾼다
+  python3 fonts.py pick script.txt --mix auto                # 색은 색 조합 637종에서(서체는 템플릿) · --mix <id> 로 지정
+  python3 fonts.py mixes [분위기]                            # 색 조합 목록
 
 규칙: 같은 시리즈 이력이 있으면 그 템플릿을 그대로 쓴다. 없으면 Jev 한 번(choice 세 문항 — 분위기·템플릿·비슷한 이전 영상)으로
 고르고, 비슷한 이전 영상이 확신 0.6 이상이면 그 영상의 템플릿을 쓴다. Jev 가 실패하면 키워드로 분위기를 정하고
 (동점·0건이면 info) 그 분위기의 기본 템플릿을 쓴다. 사용자가 템플릿·서체를 지정하면 그 지정이 우선한다.
 """
+import hashlib
 import json
 import os
 import shutil
@@ -217,16 +220,94 @@ TEMPLATES = {
 TOKEN_KEYS = ("band", "bg", "text", "sub", "accent", "accent_shape", "on_accent", "stroke", "chip", "title_scale", "photo")
 
 
-def resolve_theme(template_id, color=None):
+def resolve_theme(template_id, color=None, mix=None):
     """템플릿 하나 → 영상에 거는 최종 색·서체(카드 «자세히»·미리보기·Motion 필름·HyperFrames 컴포지션이 같은 값을 쓴다).
     우선순위: 사용자 색 문장(color) > 로고·브랜드 색(호출 쪽이 color 로 넘긴다) > 템플릿. 사용자 문장은 해석해 hex 를 덮지 않고 그대로 넘긴다 —
-    토큰은 템플릿 값, 문장은 사용자 것이 이긴다. 카드 사양의 배경·글자 hex 보다 이 값이 우선이고 구성·움직임은 카드대로."""
+    토큰은 템플릿 값, 문장은 사용자 것이 이긴다. 카드 사양의 배경·글자 hex 보다 이 값이 우선이고 구성·움직임은 카드대로.
+    mix(색 조합 id)를 주면 서체는 템플릿, 색 토큰은 그 조합이다."""
+    if "+" in template_id and not mix:  # 「템플릿+색 조합」 한 문자열 — 템플릿 id 만 넘겨받는 build_herk 용
+        template_id, mix = template_id.split("+", 1)
     if template_id not in TEMPLATES:
         raise SystemExit(f"알 수 없는 템플릿: {template_id} (python3 motion.py search 템플릿 또는 fonts.py list)")
-    t = TEMPLATES[template_id]
+    t = apply_mix(template_id, mix) if mix else TEMPLATES[template_id]
     face = lambda fid: {"id": fid, "name": CATALOG[fid]["name"], "family": CATALOG[fid]["family"], "file": CATALOG[fid]["file"], "weight": CATALOG[fid]["weight"]}
-    return {"template": template_id, "name": t["name"], "tone": t["tone"], "color": color or t["color"], "color_how": "user" if color else "template",
-            "tokens": {k: t.get(k) for k in TOKEN_KEYS}, "title_font": face(t["font"]), "caption_font": face(t["caption_font"])}
+    return {"template": template_id, "name": t["name"], "tone": t["tone"], "color": color or t["color"], "color_how": "user" if color else "mix" if mix else "template",
+            **({"mix": mix} if mix else {}), "tokens": {k: t.get(k) for k in TOKEN_KEYS}, "title_font": face(t["font"]), "caption_font": face(t["caption_font"])}
+
+
+# 색 조합 637종 — 템플릿의 서체·배율은 두고 색만 갈아 끼우는 층(2026-12-24). 템플릿 18종에 섞지 않는다: 주제로 고르는 Jev 가
+# 같은 분위기의 색 수십 개를 가를 수 없고, 발행 릴스가 읽는 `templates` 도 그대로여야 한다.
+MIXES_PATH = os.path.join(os.path.dirname(FONT_DIR), "color_mixes.json")
+MIX_MOOD = {
+    "blue": "법률·금융·의료·공공·기업 소식처럼 믿음이 먼저인 내용",
+    "ink": "읽을 글이 많은 교육·지식 정리·절차 안내·회사 소개",
+    "deep": "고급 브랜드·문화·역사·와인·공간·부동산 이야기",
+    "black": "기술·AI·신제품 공개·게임·개발자 소식",
+    "soft": "뷰티·육아·생활·음식·일상처럼 부드러운 내용",
+    "vivid": "행사·할인·광고·스포츠처럼 센 힘으로 시선을 잡는 내용",
+    "mid": "공예·카페·자연·여행·지역 이야기",
+}
+TONE_MOOD = {"info": "ink", "casual": "vivid", "emotional": "deep", "playful": "soft"}  # Jev 를 못 쓸 때
+MIX_RECENT = 30  # 최근 이만큼의 영상에 쓴 조합은 건너뛴다
+
+
+def load_mixes():
+    with open(MIXES_PATH, encoding="utf-8") as f:
+        return {m["id"]: m for m in json.load(f)["mixes"]}
+
+
+def _lum(h):
+    c = [int(h[i:i + 2], 16) / 255 for i in (1, 3, 5)]
+    c = [x / 12.92 if x <= 0.03928 else ((x + 0.055) / 1.055) ** 2.4 for x in c]
+    return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]
+
+
+def _cr(a, b):
+    a, b = sorted((_lum(a), _lum(b)), reverse=True)
+    return (a + 0.05) / (b + 0.05)
+
+
+def _mix(a, b, t):
+    return "#" + "".join(f"{round(int(a[i:i + 2], 16) * (1 - t) + int(b[i:i + 2], 16) * t):02X}" for i in (1, 3, 5))
+
+
+def _toward(c, bg, need):
+    """바탕에 묻히는 색을 흰색·검정 쪽으로 옮겨 대비 need 이상으로. 이미 넘으면 그대로."""
+    end = max(("#000000", "#FFFFFF"), key=lambda e: _cr(e, bg))
+    return next((m for m in (_mix(c, end, i / 20) for i in range(21)) if _cr(m, bg) >= need), end)
+
+
+def mix_tokens(m):
+    """바탕·보조·강조 → 템플릿과 같은 색 토큰. 강조 면은 원래 강조색, 강조 글자는 바탕에서 읽히게 명도를 맞춘 값."""
+    bg, sub = m["colors"][:2]
+    acc = m["colors"][2] if len(m["colors"]) > 2 else sub
+    text = next((c for c in (sub, "#FFFFFF", "#111111") if _cr(c, bg) >= 7), max(("#FFFFFF", "#000000"), key=lambda c: _cr(c, bg)))
+    return {"band": bg, "bg": bg, "text": text, "sub": _toward(_mix(text, bg, 0.25), bg, 4.5), "accent": _toward(acc, bg, 4.5), "accent_shape": acc,
+            "on_accent": next((c for c in (bg, "#FFFFFF", "#111111") if _cr(c, acc) >= 4.5), "#000000"), "stroke": None, "chip": None}
+
+
+def mix_usable(m):
+    """자동으로 고를 수 있나 — 제목 글자 대비 7(템플릿과 같은 기준). 중간 밝기 바탕은 흰 글자도 검은 글자도 못 넘는다."""
+    return _cr(mix_tokens(m)["text"], m["colors"][0]) >= 7
+
+
+def apply_mix(template_id, mix):
+    """템플릿 + 색 조합 → 색만 바뀐 템플릿 dict."""
+    t, m = TEMPLATES[template_id], load_mixes().get(mix)
+    if not m:
+        raise SystemExit(f"알 수 없는 색 조합: {mix} (python3 motion.py mixes)")
+    if t["photo"]:
+        raise SystemExit(f"{template_id} 은 사진 위 글자 템플릿이라 색 조합을 얹지 않는다")
+    return {**t, **mix_tokens(m), "name": f"{t['name']} 서체 + {m['name']}", "color": m["name"].replace(" · ", ", ")}
+
+
+def choose_mixes(mood, text, history, n=3):
+    """분위기 안에서 n개 — 최근 영상에 안 쓴 것, 골라 둔 것(pick) 먼저, 대본 글로 정해지는 순서(같은 대본이면 같은 답)."""
+    pool = [m for m in load_mixes().values() if m["mood"] == mood and mix_usable(m)]
+    recent = {h.get("mix") for h in history[-MIX_RECENT:]}
+    pool = [m for m in pool if m["id"] not in recent] or pool
+    rank = lambda m: (not m["pick"], hashlib.sha256((text + m["id"]).encode("utf-8")).hexdigest())
+    return [m["id"] for m in sorted(pool, key=rank)[:n]]
 
 
 TONE_TEMPLATE = {"info": "light-teal", "casual": "yellow-black", "emotional": "beige-terracotta", "playful": "pastel-pink-mint"}
@@ -240,7 +321,7 @@ def load_jev():
     return jev
 
 
-def judge_jev(text, exclude=(), history=()):
+def judge_jev(text, exclude=(), history=(), ask_mood=False):
     """Jev 한 번으로 분위기(tone)와 템플릿(template)을 함께 고른다. {"tone": (값, 확신), "template": (값, 확신)} 또는 None.
     exclude 에 든 템플릿은 후보에서 뺀다(사용자가 고른 수동 제외).
     history(이력 레코드 목록)가 있으면 같은 호출에 「비슷한 이전 콘텐츠」 문항을 더해 {"similar": (slug|"none", 확신)} 도 돌려준다.
@@ -254,6 +335,8 @@ def judge_jev(text, exclude=(), history=()):
             "template": jev.choice("이 영상 대본의 주제·장르와 가장 잘 맞는 쇼츠 화면 스타일을 하나만 고른다. 대본이 다루는 분야와 전달 방식으로 판단한다.",
                                    options),
         }
+        if ask_mood:
+            questions["mood"] = jev.choice("이 영상 대본의 분야와 분위기에 가장 맞는 배색을 하나만 고른다.", MIX_MOOD)
         if history:
             past = similar_options(history)
             past[NO_SIMILAR] = "비슷한 이전 콘텐츠 없음 — 주제·시리즈·형식이 다른 새 콘텐츠"
@@ -265,7 +348,7 @@ def judge_jev(text, exclude=(), history=()):
         tpl = jev.choice_of(answers, "template")
         sim = jev.choice_of(answers, "similar") if history else (None, 0.0)
         if tone[0] in FONTS:
-            return {"tone": tone, "template": tpl if tpl[0] in options else (None, 0.0),
+            return {**({"mood": jev.choice_of(answers, "mood")[0]} if ask_mood else {}), "tone": tone, "template": tpl if tpl[0] in options else (None, 0.0),
                     "similar": sim if sim[0] in {h["slug"] for h in history} else (None, sim[1])}
     except Exception as e:  # 네트워크·키·import 실패는 키워드 판정으로 물러난다
         sys.stderr.write(f"fonts.py: Jev 판정 실패, 키워드 판정으로 대체 ({type(e).__name__})\n")
@@ -387,7 +470,7 @@ def load_history(path=None, limit=HISTORY_LIMIT):
     return list(rows.values())[-limit:]
 
 
-def record(slug, template, text="", title="", series=None, font=None, caption_font=None, published=None, path=None):
+def record(slug, template, text="", title="", series=None, font=None, caption_font=None, published=None, path=None, mix=None):
     """렌더가 끝난 영상 한 편의 템플릿을 이력에 남긴다. 같은 slug 를 다시 기록하면 load_history 가 마지막 것을 쓴다."""
     if template not in TEMPLATES:
         raise SystemExit(f"알 수 없는 템플릿: {template}")
@@ -396,7 +479,7 @@ def record(slug, template, text="", title="", series=None, font=None, caption_fo
     t = TEMPLATES[template]
     row = {"date": time.strftime("%Y-%m-%d %H:%M"), "slug": slug, "title": title, "series": series,
            "summary": summarize(text), "template": template, "font": font or t["font"],
-           "caption_font": caption_font or t["caption_font"], "published": published}
+           "caption_font": caption_font or t["caption_font"], "published": published, **({"mix": mix} if mix else {})}
     with open(path, "a", encoding="utf-8") as f:
         f.write(json.dumps(row, ensure_ascii=False) + "\n")
     return row
@@ -438,8 +521,10 @@ def choose_template(template_id, jev_tpl, jev_conf, tone, exclude=(), series_hit
     return fallback, "tone-default"
 
 
-def pick(text, tone=None, copy_to=None, font_id=None, use_jev=True, template_id=None, exclude=(), series=None, history_path=None):
+def pick(text, tone=None, copy_to=None, font_id=None, use_jev=True, template_id=None, exclude=(), series=None, history_path=None, mix=None):
     """분위기·색 템플릿·서체를 고른다.
+    - 색 조합: mix 를 안 주면 템플릿 색 그대로(발행 릴스 경로). id 를 주면 그 조합, "auto" 면 같은 시리즈 이력 > Jev 분위기 > 말투 기본 분위기 안에서
+      최근에 안 쓴 조합. 시리즈가 색 조합 없이 이어져 왔거나 사진 위 글자 템플릿이면 얹지 않는다. 결과의 mix·mix_how·mix_candidates, palette 가 바뀐 색이다.
     - 템플릿: template_id 지정 > Jev 판정(분위기와 같은 호출, 확신 ≥ TEMPLATE_MIN_CONF) > 분위기 기본 템플릿(TONE_TEMPLATE).
       그보다 앞서 이력(HISTORY_PATH)에서 같은 series 가 있으면 그 템플릿, 없으면 Jev 가 비슷하다고 본 이전 영상(확신 ≥ 문턱)의 템플릿.
       결과의 template_how 가 어느 경로였는지(user·series:·similar:·jev·low-confidence·tone-default), jev_template 이 Jev 원래 답이다.
@@ -457,7 +542,7 @@ def pick(text, tone=None, copy_to=None, font_id=None, use_jev=True, template_id=
     series_hit = series_template(series, history) if not template_id else None
     ask_similar = history if not series_hit else ()
     by_series = bool(series_hit and series_hit[1] not in exclude)  # 같은 시리즈면 템플릿이 이미 정해졌다 — Jev(대본 전송)를 부르지 않는다
-    jev_result = judge_jev(text, exclude, ask_similar) if use_jev and not tone and not template_id and not by_series else None
+    jev_result = judge_jev(text, exclude, ask_similar, ask_mood=mix == "auto") if use_jev and not tone and not template_id and not by_series else None
     similar = None
     if jev_result:
         auto_tone, confidence = jev_result["tone"]
@@ -471,7 +556,19 @@ def pick(text, tone=None, copy_to=None, font_id=None, use_jev=True, template_id=
         auto_tone, scores = judge_tone(text)
     chosen = tone or (CATALOG[font_id]["tone"] if font_id else None) or auto_tone
     tpl_id, tpl_how = choose_template(template_id, jev_tpl, tpl_conf, chosen, exclude, series_hit, similar)
-    template = TEMPLATES[tpl_id]
+    template, picked = TEMPLATES[tpl_id], {}
+    if mix == "auto" and not template["photo"]:
+        prev = next((h for h in reversed(history) if series and h.get("series") == series), None)
+        if not prev:
+            mood = (jev_result or {}).get("mood")
+            ids = choose_mixes(mood if mood in MIX_MOOD else TONE_MOOD[chosen], text, history)
+            picked = {"mix": ids[0], "mix_how": "jev" if mood in MIX_MOOD else "tone", "mix_candidates": ids}
+        elif prev.get("mix"):
+            picked = {"mix": prev["mix"], "mix_how": f"series:{prev['slug']}", "mix_candidates": [prev["mix"]]}
+    elif mix and mix != "auto":
+        picked = {"mix": mix, "mix_how": "user", "mix_candidates": [mix]}
+    if picked:
+        template = apply_mix(tpl_id, picked["mix"])
     font = CATALOG[font_id or template["font"]]
     caption = CATALOG[font_id or template["caption_font"]]  # 서체를 지정하면 제목·자막 모두 그 서체
     src = font_src(font)
@@ -479,7 +576,7 @@ def pick(text, tone=None, copy_to=None, font_id=None, use_jev=True, template_id=
     out = {"tone": chosen, "auto_tone": auto_tone, "judge": judge, "confidence": confidence,
            "template": tpl_id, "template_confidence": tpl_conf, "template_how": tpl_how, "jev_template": jev_tpl,
            "similar": {"slug": similar[0], "template": similar[1], "confidence": similar[2]} if similar else None,
-           "installed_now": newly, "scores": scores,
+           "installed_now": newly, "scores": scores, **picked,
            **font, "src": src, "palette": template,
            "caption_font": {**caption, "src": font_src(caption)}}
     if copy_to:
@@ -517,7 +614,7 @@ def opt(argv, name):
 
 
 def main(argv):
-    if len(argv) < 2 or argv[1] not in ("pick", "list", "install", "record", "history", "templates"):
+    if len(argv) < 2 or argv[1] not in ("pick", "list", "install", "record", "history", "templates", "mixes"):
         print(__doc__)
         return 2
     if argv[1] == "install":
@@ -528,6 +625,20 @@ def main(argv):
         print(json.dumps({"templates": TEMPLATES, "tone_template": TONE_TEMPLATE, "min_conf": TEMPLATE_MIN_CONF,
                           "catalog": {k: {**f, "src": os.path.join(FONT_DIR, f["file"])} for k, f in CATALOG.items()}},
                          ensure_ascii=False))
+        return 0
+    if argv[1] == "mixes":  # 색 조합 — 인자 없으면 분위기별 수, 분위기를 주면 목록
+        mood = argv[2] if len(argv) > 2 else None
+        if mood and mood not in MIX_MOOD:
+            raise SystemExit(f"없는 분위기: {mood} ({' · '.join(MIX_MOOD)})")
+        ms = list(load_mixes().values())
+        if not mood:
+            names = json.load(open(MIXES_PATH, encoding="utf-8"))["moods"]
+            print(f"색 조합 {len(ms)}종(자동으로 고르는 것 {sum(map(mix_usable, ms))}종) — mixes <분위기> 로 본다")
+            for k, why in MIX_MOOD.items():
+                print(f"  {k:6s} {names[k]} {sum(m['mood'] == k for m in ms)}종 · {why}")
+        for m in ms:
+            if m["mood"] == mood:
+                print(f"{m['id']}  {' '.join(m['colors'])}  {m['name']}" + ("  [골라 둔 것]" if m["pick"] else "") + ("" if mix_usable(m) else "  [글자 대비 7 미만 — 지정해야만 씀]"))
         return 0
     if argv[1] == "list":
         print("분위기 기본 서체·템플릿:")
@@ -540,7 +651,7 @@ def main(argv):
         for fid, f in CATALOG.items():
             print(f"  {fid:15s} [{f['tone']}] {f['name']}")
         return 0
-    flags = {"--tone", "--font", "--template", "--exclude", "--series", "--history", "--slug", "--title", "--published", "--caption-font"}
+    flags = {"--tone", "--font", "--template", "--exclude", "--series", "--history", "--slug", "--title", "--published", "--caption-font", "--mix"}
     args = [a for i, a in enumerate(argv[2:], 2)
             if a not in flags and a != "--keyword" and argv[i - 1] not in flags]
     hist = opt(argv, "--history")
@@ -557,13 +668,13 @@ def main(argv):
             raise SystemExit("record 는 --slug 와 --template 이 필요하다")
         row = record(opt(argv, "--slug"), opt(argv, "--template"), text, title=opt(argv, "--title") or "",
                      series=opt(argv, "--series"), font=opt(argv, "--font"), caption_font=opt(argv, "--caption-font"),
-                     published=opt(argv, "--published"), path=hist)
+                     published=opt(argv, "--published"), path=hist, mix=opt(argv, "--mix"))
         print(json.dumps(row, ensure_ascii=False))
         return 0
     exclude = tuple(opt(argv, "--exclude").split(",")) if "--exclude" in argv else ()
     print(json.dumps(pick(text, opt(argv, "--tone"), font_id=opt(argv, "--font"), use_jev="--keyword" not in argv,
                           template_id=opt(argv, "--template"), exclude=exclude, series=opt(argv, "--series"),
-                          history_path=hist), ensure_ascii=False, indent=2))
+                          history_path=hist, mix=opt(argv, "--mix")), ensure_ascii=False, indent=2))
     return 0
 
 

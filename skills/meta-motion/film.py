@@ -64,7 +64,7 @@ def base_css(pal, title=None, caption=None):
             f".sub {{ font-family:{face(caption)}var(--sans, system-ui, sans-serif); font-size:36px; font-weight:{cw} }}")
 
 
-def build(rec, durs, template=None, ratio='세로', title='검토 필름', intro=2.5, outro=3.0, source='reel.mp4', low=None):
+def build(rec, durs, template=None, ratio='세로', title='검토 필름', intro=2.5, outro=3.0, source='reel.mp4', low=None, mix=None):
     """recommend --json 결과 + 장면 길이 → 필름 기록·장면 모듈·계획. 순수 함수(파일을 쓰지 않는다)."""
     scenes_in = rec.get('scenes', [])
     low = rec.get('low', 0.5) if low is None else low
@@ -73,7 +73,7 @@ def build(rec, durs, template=None, ratio='세로', title='검토 필름', intro
     text = '\n\n'.join(s['scene'] for s in scenes_in)
     tid = template or fonts.TONE_TEMPLATE[fonts.judge_tone(text)[0]]
     if tid not in fonts.TEMPLATES: raise SystemExit(f'알 수 없는 템플릿: {tid} (python3 fonts.py list)')
-    pal = fonts.TEMPLATES[tid]
+    pal = fonts.apply_mix(tid, mix) if mix else fonts.TEMPLATES[tid]
     w, h = SIZE.get(ratio, SIZE['세로'])
     used, plan, t0 = set(), [], 0.0
 
@@ -124,7 +124,7 @@ def build(rec, durs, template=None, ratio='세로', title='검토 필름', intro
                {'op': 'set', 'collection': 'film', 'doc_id': 'script', 'data': {'code': script}}]
     ffmpeg = [f'ffmpeg -y -loglevel error -ss {p["start"]} -t {p["dur"]} -i {shlex.quote(source)} -an -c:v libx264 -crf 23 -pix_fmt yuv420p {shlex.quote(p["clip"])}' for p in clips]
     modules = {f"scene-{p['id']}.js": clip_module(p['id'], p['clip']) for p in clips}
-    return {'template': tid, 'ratio': ratio, 'size': [w, h], 'total': round(total, 3), 'stage': stage, 'plan': plan, 'writes': writes,
+    return {'template': tid, 'mix': mix, 'ratio': ratio, 'size': [w, h], 'total': round(total, 3), 'stage': stage, 'plan': plan, 'writes': writes,
             'modules': modules, 'ffmpeg': ffmpeg, 'fonts': [os.path.join(fonts.FONT_DIR, f) for f in font_files], 'low': low}
 
 
@@ -143,10 +143,10 @@ def plan_md(out):
 
 def main(args):
     if not args or args[0] in ('-h', '--help') and len(args) == 1:
-        print('사용법: python3 motion.py film <recommend.json|-> --durs 3.2,5.1,… [--template <id>] [-v|-h] [--title 제목] [--source reel.mp4] [--intro 2.5] [--outro 3] [--out <폴더>]\n'
+        print('사용법: python3 motion.py film <recommend.json|-> --durs 3.2,5.1,… [--template <id>] [--mix <색 조합 id>] [-v|-h] [--title 제목] [--source reel.mp4] [--intro 2.5] [--outro 3] [--out <폴더>]\n'
               '  recommend.json = python3 motion.py recommend 대본.txt --json 결과 · --durs 는 그 장면 순서대로 초(내레이션 길이) · --out 에 batch.json·plan.json·plan.md·scene-*.js 를 쓴다(없으면 JSON 을 stdout)')
         return
-    opt = {'durs': '', 'template': None, 'title': '검토 필름', 'source': 'reel.mp4', 'intro': '2.5', 'outro': '3', 'out': None, 'ratio': None}
+    opt = {'durs': '', 'template': None, 'mix': None, 'title': '검토 필름', 'source': 'reel.mp4', 'intro': '2.5', 'outro': '3', 'out': None, 'ratio': None}
     rest, it = [], iter(args)
     for a in it:
         if a == '-v': opt['ratio'] = '세로'
@@ -157,7 +157,7 @@ def main(args):
     rec = json.loads(sys.stdin.read() if src == '-' else Path(src).read_text(encoding='utf-8'))
     durs = [float(x) for x in opt['durs'].split(',') if x.strip()] if opt['durs'] else []
     out = build(rec, durs, opt['template'], opt['ratio'] or rec.get('ratio', '세로'), opt['title'],
-                float(opt['intro'] or 0), float(opt['outro'] or 0), opt['source'])
+                float(opt['intro'] or 0), float(opt['outro'] or 0), opt['source'], mix=opt['mix'])
     if not opt['out']:
         print(json.dumps(out, ensure_ascii=False, indent=1)); return
     d = Path(opt['out']); d.mkdir(parents=True, exist_ok=True)

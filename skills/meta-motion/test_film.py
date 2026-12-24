@@ -45,6 +45,10 @@ assert o2['size'] == [1920, 1080] and [p['id'] for p in o2['plan']][0] == 's1-t0
 clips_only = film.build({'scenes': [REC['scenes'][0]]}, [3])
 assert clips_only['writes'][-1]['data']['code'] == 'window.CUT = kit.scenes();'
 
+# 색 조합을 주면 서체는 템플릿, 색은 조합
+o3 = film.build(REC, [3, 3, 3], template='navy-lime', mix='mix-deep-042'); blob = json.dumps(o3['writes'], ensure_ascii=False)
+assert o3['mix'] == 'mix-deep-042' and '--ground:#0B3B3C' in blob and '#020238' not in blob and o3['fonts'] == out['fonts']
+
 # 한계 — 길이 수 불일치·1초 미만·300초 초과·나쁜 템플릿
 for bad in (lambda: film.build(REC, [3, 3]), lambda: film.build(REC, [0.5, 3, 3]), lambda: film.build(REC, [150, 150, 10]), lambda: film.build(REC, [3, 3, 3], template='없음')):
     try: bad(); raise AssertionError('막혀야 한다')

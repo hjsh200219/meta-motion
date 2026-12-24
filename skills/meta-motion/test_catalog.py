@@ -39,6 +39,12 @@ assert th['template'] == 'navy-lime' and th['color'] == fonts.TEMPLATES['navy-li
 assert th['title_font']['id'] == fonts.TEMPLATES['navy-lime']['font'] and th['caption_font']['id'] == fonts.TEMPLATES['navy-lime']['caption_font']
 assert fonts.resolve_theme('navy-lime', color='빨강과 흰색')['color'] == '빨강과 흰색'
 
+r = run('show', 'I02', '--template', 'navy-lime', '--mix', 'mix-deep-042'); assert r.returncode == 0 and '#0B3B3C' in r.stdout and 'mix-deep-042' in r.stdout and '#020238' not in r.stdout, r.stdout + r.stderr
+for c in ('theme', 'show'):
+    r = run(c, 'navy-lime', '--mix', 'mix-deep-042'); assert '#FF6A2B' in r.stdout and '#020238' not in r.stdout, (c, r.stdout + r.stderr)
+r = run('mixes'); assert r.returncode == 0 and '637' in r.stdout and '깊고 고급스러움' in r.stdout, r.stdout + r.stderr
+r = run('mixes', 'deep'); assert r.stdout.count('mix-deep-') == 96, r.stdout[:300]
+
 # 명령: 하나의 명령 집합 — show 가 모든 종류를, 옛 명령은 그대로
 r = run('show', 'navy-lime'); assert r.returncode == 0 and '#C9FE3A'.lower() in r.stdout.lower(), r.stdout + r.stderr
 r = run('show', 'I02', '--template', 'navy-lime', '-v'); assert r.returncode == 0 and '라임' in r.stdout and '[색 토큰]' in r.stdout, r.stdout + r.stderr
