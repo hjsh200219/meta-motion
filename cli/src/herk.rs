@@ -64,8 +64,12 @@ fn git(args: &[&str], dir: Option<&Path>) -> Result<String> {
 }
 fn sync() -> Result<String> {
     let c = cache();
+    crate::paths::prepare_cache(c.parent().context("캐시 폴더 없음")?)?;
+    crate::paths::check_root(&c)?;
+    if fs::symlink_metadata(c.join(".git")).is_ok() {
+        crate::paths::directory(&c, ".git")?;
+    }
     if !c.join(".git").exists() {
-        fs::create_dir_all(c.parent().unwrap())?;
         git(
             &[
                 "clone",
@@ -116,10 +120,11 @@ fn sync() -> Result<String> {
 }
 fn registry() -> Result<&'static Value> {
     static REGISTRY: std::sync::OnceLock<Value> = std::sync::OnceLock::new();
+    let path = crate::paths::file(&cache(), "style-library/registry.json")?;
     if let Some(v) = REGISTRY.get() {
         return Ok(v);
     }
-    let value = crate::read_json(&lib().join("registry.json"))?;
+    let value = crate::read_json(&path)?;
     let _ = REGISTRY.set(value);
     Ok(REGISTRY.get().unwrap())
 }
@@ -156,7 +161,10 @@ pub fn cards() -> Result<Vec<Value>> {
         .collect())
 }
 fn source(c: &Value) -> Result<String> {
-    read_text(lib().join(st(&c["file"])))
+    source_in(&lib(), c)
+}
+fn source_in(root: &Path, c: &Value) -> Result<String> {
+    read_text(crate::paths::file(root, st(&c["file"]))?)
 }
 fn theme(template: &str) -> Result<Value> {
     crate::fonts::resolve_theme(template, None, None)
@@ -223,7 +231,8 @@ fn debrand(src: &str, template: &str) -> Result<String> {
 fn tokens(s: &str, template: &str) -> Result<(String, Value)> {
     let t = theme(template)?;
     let hand = theme(HAND)?["title_font"].clone();
-    let src = read_text(lib().join(registry_folder(s)?).join("tokens.css"))?;
+    let relative = PathBuf::from(registry_folder(s)?).join("tokens.css");
+    let src = read_text(crate::paths::file(&lib(), relative)?)?;
     let src = cached_regex!(r"@import\s+url\([^)]*\)\s*;").replace_all(&src, "");
     let src = debrand(&src, template)?;
     let title = st(&t["title_font"]["family"]);
@@ -523,6 +532,9 @@ fn write(
     template: Option<&str>,
     name: Option<&str>,
 ) -> Result<(PathBuf, String)> {
+    crate::paths::check_root(out)?;
+    crate::paths::check_root(&out.join("compositions"))?;
+    crate::paths::check_root(&out.join("fonts"))?;
     fs::create_dir_all(out.join("compositions"))?;
     fs::create_dir_all(out.join("fonts"))?;
     let (h, t) = prepare(c, vals, template)?;
@@ -532,16 +544,16 @@ fn write(
         fonts.insert(st(&f["file"]));
     }
     for f in fonts {
+        let filename = crate::paths::component(f)?;
         fs::copy(
-            crate::skill().join("data/fonts").join(f),
-            out.join("fonts").join(Path::new(f).file_name().unwrap()),
+            crate::paths::file(&crate::skill().join("data/fonts"), filename)?,
+            crate::paths::output(&out.join("fonts"), filename)?,
         )?;
     }
     let h = h.replace("url('fonts/", "url('../fonts/");
-    let p = out.join("compositions").join(format!(
-        "{}.html",
-        name.map(str::to_owned).unwrap_or_else(|| code_of(c))
-    ));
+    let name = name.map(str::to_owned).unwrap_or_else(|| code_of(c));
+    crate::paths::component(&name)?;
+    let p = crate::paths::output(&out.join("compositions"), format!("{name}.html"))?;
     write_text(&p, &h)?;
     let cid = cached_regex!(r#"data-composition-id="([^"]+)""#)
         .captures(&h)
@@ -560,7 +572,7 @@ fn host(out: &Path, clips: &[(String, String, f64, f64)], w: u32, h: u32) -> Res
     };
     let divs=clips.iter().map(|(rel,cid,s,d)|format!(r#"<div id="{cid}" class="clip" data-composition-id="{cid}" data-composition-src="{rel}" data-start="{}" data-duration="{}" data-track-index="0" data-width="{w}" data-height="{h}"></div>"#,float(*s),float(*d))).collect::<String>();
     write_text(
-        out.join("index.html"),
+        crate::paths::output(out, "index.html")?,
         &format!(
             r#"<!doctype html><html lang="ko"><head><meta charset="UTF-8"><meta name="viewport" content="width={w}, height={h}"><script src="https://cdn.jsdelivr.net/npm/gsap@3.14.2/dist/gsap.min.js"></script><style>html,body{{margin:0;width:{w}px;height:{h}px;overflow:hidden;background:#000}}</style></head><body><div id="root" data-composition-id="root" data-width="{w}" data-height="{h}" data-start="0" data-duration="{}">{divs}</div><script>window.__timelines=window.__timelines||{{}};window.__timelines["root"]=gsap.timeline({{paused:true}});</script></body></html>"#,
             float(total)
@@ -744,6 +756,7 @@ fn thumbs(codes: &[String]) -> Result<()> {
             .collect()
     };
     let out = crate::skill().join("data/as_thumb");
+    crate::paths::check_root(&out)?;
     fs::create_dir_all(&out)?;
     for (s, _) in OUT {
         let ks: Vec<_> = todo.iter().filter(|k| st(&by[*k]["style"]) == s).collect();
@@ -788,7 +801,8 @@ fn thumbs(codes: &[String]) -> Result<()> {
             if !o.status.success() {
                 bail!("{}", String::from_utf8_lossy(&o.stderr))
             }
-            let mut pngs = fs::read_dir(dir.path().join("snap"))?
+            let snapshots = crate::paths::directory(dir.path(), "snap")?;
+            let mut pngs = fs::read_dir(&snapshots)?
                 .filter_map(|e| e.ok().map(|e| e.path()))
                 .filter(|p| {
                     p.file_name()
@@ -803,9 +817,15 @@ fn thumbs(codes: &[String]) -> Result<()> {
                 let (_ffdir, mut ffmpeg) = crate::tools::command("ffmpeg")?;
                 let o = ffmpeg
                     .args(["-v", "error", "-y", "-i"])
-                    .arg(png)
+                    .arg(crate::paths::file(
+                        &snapshots,
+                        png.file_name().context("그림 파일 이름 없음")?,
+                    )?)
                     .args(["-vf", "scale=480:-2", "-q:v", "4"])
-                    .arg(out.join(format!("{k}.jpg")))
+                    .arg(crate::paths::output(
+                        &out,
+                        format!("{}.jpg", crate::paths::component(k)?),
+                    )?)
                     .output()?;
                 if !o.status.success() {
                     bail!("{}", String::from_utf8_lossy(&o.stderr))
@@ -945,7 +965,10 @@ fn export(generated: &Value, drop: &[String]) -> Result<Value> {
     let mut result = Map::new();
     for (_, f) in OUT {
         let d = &outs[f];
-        write_text(crate::skill().join("data").join(f), &dump_lines(d))?;
+        write_text(
+            crate::paths::output(&crate::skill().join("data"), f)?,
+            &dump_lines(d),
+        )?;
         result.insert(f.into(), json!(d["items"].as_object().unwrap().len()));
     }
     Ok(Value::Object(result))
@@ -1022,6 +1045,27 @@ fn verify(generated: &Value) -> Result<Value> {
 mod tests {
     use super::*;
     use std::process::Command;
+    #[cfg(unix)]
+    #[test]
+    fn cached_card_sources_reject_file_and_directory_links() {
+        use std::os::unix::fs::symlink;
+        let dir = tempfile::tempdir().unwrap();
+        let outside = dir.path().join("outside");
+        let root = dir.path().join("style-library");
+        fs::create_dir_all(&outside).unwrap();
+        fs::create_dir_all(&root).unwrap();
+        fs::write(outside.join("card.html"), "outside content").unwrap();
+        symlink(outside.join("card.html"), root.join("file.html")).unwrap();
+        symlink(&outside, root.join("folder")).unwrap();
+        for file in ["file.html", "folder/card.html", "../outside/card.html"] {
+            assert!(source_in(&root, &json!({"file":file})).is_err(), "{file}");
+        }
+        fs::write(root.join("regular.html"), "regular content").unwrap();
+        assert_eq!(
+            source_in(&root, &json!({"file":"regular.html"})).unwrap(),
+            "regular content"
+        );
+    }
     fn same_bytes(got: &str, want: &str, label: &str) {
         let at = got
             .bytes()

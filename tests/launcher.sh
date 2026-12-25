@@ -83,6 +83,7 @@ run_launcher(){
 }
 run_launcher 0
 [[ $(wc -l <log) -eq 2 && $(grep -c 'v9.8.7' log) == 2 ]]
+XDG_CACHE_HOME="$XDG_CACHE_HOME/" OFFLINE=1 run_launcher 0
 STATUS=7 OFFLINE=1 run_launcher 7
 [[ $(wc -l <log) -eq 2 ]]
 TEST_OS=Darwin TEST_ARCH=arm64 run_launcher 0
@@ -108,7 +109,7 @@ OFFLINE=1 run_launcher 0
 [[ $(grep -c cargo log) == 1 ]]
 rm -rf "$XDG_CACHE_HOME"
 mkdir no-cargo
-for tool in bash dirname readlink sed uname mkdir mktemp rm cat curl awk cut date mv sleep; do ln -s "$(command -v "$tool")" "no-cargo/$tool"; done
+for tool in bash dirname readlink sed uname mkdir mktemp rm cat curl awk cut date mv sleep chmod; do ln -s "$(command -v "$tool")" "no-cargo/$tool"; done
 PATH="$tmp/no-cargo" OFFLINE=1 run_launcher 1
 grep -q 'rustup.rs' err
 echo '실행기 통과 — 네 대상 HTTPS, 버전 캐시, 종료 코드, 변조 거절, 오프라인 빌드, 설치 안내'
@@ -236,3 +237,62 @@ test ! -e unsafe
  if PATH=".:relative:$PWD" "$launcher" fonts '한글 인자' >../hostile-out 2>../hostile-err; then exit 1; fi)
 test ! -e unsafe
 echo '세션 훅 통과 — 하루 재시도 간격·한 줄 오류·동시 다운로드·중단 복구·Git Bash·호출 폴더 격리'
+
+# 캐시의 링크는 실행하거나 쓰지 않는다.
+rm -rf "$XDG_CACHE_HOME"
+mkdir -p "$failure_cache" "$tmp/outside"
+cp "$SITE/meta-motion" "$tmp/outside/app"
+ln -s "$tmp/outside/app" "$failure_cache/meta-motion"
+run_launcher 1
+rm "$failure_cache/meta-motion"
+printf original > "$tmp/outside/marker"
+for leaf in failed-at last-error.log; do
+    ln -s "$tmp/outside/marker" "$failure_cache/$leaf"
+    OFFLINE=1 run_launcher 1
+    [[ $(cat "$tmp/outside/marker") == original ]]
+    rm "$failure_cache/$leaf"
+done
+ln -s "$tmp/outside" "$failure_cache/install.lock"
+run_launcher 1
+rm "$failure_cache/install.lock"
+mkdir "$failure_cache/install.lock"
+ln -s "$tmp/outside/marker" "$failure_cache/install.lock/pid"
+run_launcher 1
+rm "$failure_cache/install.lock/pid"
+rmdir "$failure_cache/install.lock"
+rm -rf "$XDG_CACHE_HOME"
+mkdir -p "$XDG_CACHE_HOME"
+ln -s "$tmp/outside" "$XDG_CACHE_HOME/meta-motion"
+run_launcher 1
+rm "$XDG_CACHE_HOME/meta-motion"
+echo '캐시 링크 거절 통과'
+mkdir -p "$failure_cache"
+chmod 755 "$failure_cache"
+cp "$SITE/meta-motion" "$failure_cache/meta-motion"
+run_launcher 0
+[[ $(ls -ld "$failure_cache") == drwx------* ]]
+rm "$failure_cache/meta-motion"
+# 검증된 해시라도 링크나 같은 이름이 중복된 압축은 설치하지 않는다.
+mkdir "$tmp/archive-input"
+ln -s "$SITE/meta-motion" "$tmp/archive-input/meta-motion"
+(cd "$tmp/archive-input"; tar -czf "$SITE/meta-motion-x86_64-unknown-linux-gnu.tar.gz" meta-motion)
+(cd "$SITE"; shasum -a 256 -- *.tar.gz *.zip > SHA256SUMS)
+run_launcher 1
+grep -q '링크' err
+test ! -e "$failure_cache/meta-motion"
+rm "$tmp/archive-input/meta-motion"
+cp "$SITE/meta-motion" "$tmp/archive-input/meta-motion"
+(cd "$tmp/archive-input"; tar -czf "$SITE/meta-motion-x86_64-unknown-linux-gnu.tar.gz" meta-motion meta-motion)
+(cd "$SITE"; shasum -a 256 -- *.tar.gz *.zip > SHA256SUMS)
+run_launcher 1
+grep -q '한 개' err
+test ! -e "$failure_cache/meta-motion"
+rm -rf "$XDG_CACHE_HOME"
+ln -s "$SITE/meta-motion.exe" "$tmp/archive-input/meta-motion.exe"
+rm "$SITE/meta-motion-x86_64-pc-windows-msvc.zip"
+(cd "$tmp/archive-input"; zip -qy "$SITE/meta-motion-x86_64-pc-windows-msvc.zip" meta-motion.exe)
+(cd "$SITE"; shasum -a 256 -- *.tar.gz *.zip > SHA256SUMS)
+TEST_OS=MINGW64_NT-10.0 run_launcher 1
+grep -q '링크' err
+test ! -e "$windows_cache/meta-motion.exe"
+echo '캐시 권한·압축 링크·중복 항목 거절 통과'

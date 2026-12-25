@@ -63,24 +63,13 @@ fn catalog(path: &Path, herk: bool) -> Result<String> {
     Ok(crate::herk::dump_lines(&data))
 }
 fn copy_tree(src: &Path, dest: &Path, skip_herk: bool) -> Result<()> {
-    fs::create_dir_all(dest)?;
-    for entry in fs::read_dir(src)? {
-        let entry = entry?;
-        let name = entry.file_name();
-        if name == "index.json" || (skip_herk && name.to_string_lossy().starts_with("hk-")) {
-            continue;
-        }
-        let target = dest.join(name);
-        if entry.file_type()?.is_dir() {
-            copy_tree(&entry.path(), &target, skip_herk)?;
-        } else {
-            fs::copy(entry.path(), target)?;
-        }
-    }
-    Ok(())
+    crate::paths::copy_tree(src, dest, |name| {
+        name == "index.json" || (skip_herk && name.to_string_lossy().starts_with("hk-"))
+    })
 }
 fn build(out: &Path, back: bool, base_only: bool) -> Result<()> {
-    let src = fs::read_to_string(skill().join("preview.html"))?.replace("\r\n", "\n");
+    let src =
+        fs::read_to_string(crate::paths::file(&skill(), "preview.html")?)?.replace("\r\n", "\n");
     let body = src
         .strip_prefix("<meta charset=\"utf-8\">\n")
         .filter(|_| src.matches("<h1>").count() == 1)
@@ -94,6 +83,7 @@ fn build(out: &Path, back: bool, base_only: bool) -> Result<()> {
             .join("\n")
             + body
     };
+    crate::paths::check_root(out)?;
     fs::create_dir_all(out)?;
     let data = skill().join("data");
     // 내보내는 폴더를 원본 자료에 겹치면 그림 폴더를 갱신할 때 원본까지 지워진다.
@@ -101,9 +91,9 @@ fn build(out: &Path, back: bool, base_only: bool) -> Result<()> {
         out.canonicalize()? != data.canonicalize()?,
         "원본 자료 폴더에는 내보낼 수 없습니다"
     );
-    fs::write(out.join("index.html"), html + "\n</html>\n")?;
+    crate::paths::write(out, "index.html", html + "\n</html>\n")?;
     for file in ["motion.json", "prompt_motion.json", "prompt_motion_ko.json"] {
-        fs::copy(data.join(file), out.join(file))?;
+        crate::paths::write(out, file, fs::read(crate::paths::file(&data, file)?)?)?;
     }
     for file in [
         "hf_registry.json",
@@ -112,15 +102,16 @@ fn build(out: &Path, back: bool, base_only: bool) -> Result<()> {
         "anim_herk_paper.json",
         "anim_herk_glow2.json",
     ] {
-        let path = data.join(file);
+        let path = crate::paths::output(&data, file)?;
         let herk = file.starts_with("anim_herk_");
         if herk && (base_only || !path.exists()) {
             continue;
         }
-        fs::write(out.join(file), catalog(&path, herk)?)?;
+        crate::paths::write(out, file, catalog(&path, herk)?)?;
     }
     for name in ["anim", "hf_thumb", "as_thumb"] {
         let dest = out.join(name);
+        crate::paths::check_root(&dest)?;
         if dest.try_exists()? {
             fs::remove_dir_all(&dest)?;
         }
@@ -141,9 +132,13 @@ pub fn export(args: &[String]) -> Result<i32> {
 }
 pub fn run(args: &[String]) -> Result<i32> {
     let home = server::home()?;
-    let root = crate::opt(args, "--out")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| home.join(".cache/meta-motion/kb"));
+    let root = if let Some(path) = crate::opt(args, "--out") {
+        PathBuf::from(path)
+    } else {
+        let cache = home.join(".cache/meta-motion");
+        crate::paths::prepare_cache(&cache)?;
+        cache.join("kb")
+    };
     build(&root.join("motion"), false, false)?;
     let mut config = Config::new(
         "meta-motion",

@@ -376,7 +376,6 @@ pub fn build_cards() -> Result<i32> {
     let page = fetch("")?;
     let dx: Value = serde_json::from_str(&fetch("dx.json")?)?;
     let compose = fetch("compose.js")?;
-    fs::write(data().join("compose.mjs"), &compose)?;
     if digest(&compose) != "d3c4e64e539f87f0" {
         eprintln!(
             "경고: 사이트 조립 규칙(compose.js)이 바뀜 — data/compose.mjs 와 motion.py 를 대조해 맞출 것"
@@ -388,6 +387,7 @@ pub fn build_cards() -> Result<i32> {
         "카드 {}개뿐 — 사이트 구조가 바뀌었는지 확인",
         cards.len()
     );
+    crate::paths::write(&data(), "compose.mjs", &compose)?;
     save(&data().join("motion.json"), &json!(cards), false)?;
     let site =
         re(r#"(?s)<article class="mcard" id="(\w+)".*?<p class="ask-txt" data-lvl="s">(.*?)</p>"#)
@@ -473,6 +473,7 @@ pub fn parse_cards(page: &str, dx: &Value) -> Result<Vec<Value>> {
             .map(|c| unescape(&re("<[^>]+>").replace_all(&c[1], "")))
             .collect::<Vec<_>>();
         let code = attr("id")?;
+        crate::paths::component(&code)?;
         let mut fields = vec![];
         for field in re(r#"<span class="lab">(.*?)</span><input type="text" data-f="(\w+)"( data-opt="1")? data-ex="([^"]*)""#).captures_iter(article){
    fields.push(json!({"k":field[2].to_string(),"label":unescape(&re("<em>.*?</em>").replace_all(&field[1],"")).trim(),"opt":field.get(3).is_some(),"ex":unescape(&field[4])}));

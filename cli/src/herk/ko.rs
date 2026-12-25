@@ -191,12 +191,18 @@ fn ask(batch: &[Value]) -> Result<Value> {
 }
 pub(super) fn run(a: &[String]) -> Result<i32> {
     let out = PathBuf::from(opt(a, "--out").context("--out <파일.json> 이 필요하다")?);
+    let parent = out
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let out = crate::paths::output(parent, out.file_name().context("출력 파일 이름 없음")?)?;
     let n: usize = opt(a, "--batch").unwrap_or("5").parse()?;
     let limit = opt(a, "--limit").map(str::parse::<usize>).transpose()?;
     let workers: usize = opt(a, "--workers").unwrap_or("4").parse()?;
     sync()?;
-    let p = meta_common::jev::home().join(".cache/meta-motion/herk-probe.json");
-    let m = if p.exists() {
+    let cache_root = meta_common::jev::home().join(".cache/meta-motion");
+    let p = crate::paths::output(&cache_root, "herk-probe.json")?;
+    let m = if let Some(p) = crate::paths::optional_file(&cache_root, "herk-probe.json")? {
         crate::read_json(&p)?
     } else {
         let items = cards()?
@@ -368,7 +374,12 @@ pub(super) fn run(a: &[String]) -> Result<i32> {
         }
     }
     write_text(
-        out.with_extension("fails.json"),
+        crate::paths::output(
+            out.parent().context("출력 폴더 없음")?,
+            out.with_extension("fails.json")
+                .file_name()
+                .context("실패 출력 파일 이름 없음")?,
+        )?,
         &crate::pretty(&json!({"broken":broken,"fails":fails}), 1),
     )?;
     let success = outv

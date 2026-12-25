@@ -143,7 +143,7 @@ print(json.dumps(out,ensure_ascii=False))
     let reg = crate::read_json(&data().join("hf_registry.json")).unwrap();
     for (i, it) in reg["items"].as_array().unwrap().iter().enumerate() {
         assert_eq!(
-            hf::sha(it, "분류"),
+            hf::sha(it, "분류").unwrap(),
             s(&oracle["hf_hashes"][i]),
             "registry {}",
             s(&it["name"])

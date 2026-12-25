@@ -66,6 +66,7 @@ mod motion;
 mod narrate;
 mod normalize;
 mod official;
+mod paths;
 mod recommend;
 mod tools;
 mod verify;

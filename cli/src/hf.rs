@@ -236,6 +236,9 @@ pub fn add(args: &[String]) -> Result<i32> {
         );
     }
     let project = crate::absolute(Path::new(crate::opt(args, "--dir").unwrap_or(".")))?;
+    crate::paths::component(name)?;
+    ensure!(!name.starts_with('-'), "항목 이름이 잘못되었습니다");
+    crate::paths::output(&project, "index.html")?;
     let cli = crate::dev::HF;
     let (_work, mut npx) = crate::tools::command("npx")?;
     let r = npx
@@ -263,8 +266,7 @@ pub fn add(args: &[String]) -> Result<i32> {
                 .collect::<String>()
         );
     }
-    let index = project.join("index.html");
-    let main = if index.exists() {
+    let main = if let Some(index) = crate::paths::optional_file(&project, "index.html")? {
         std::fs::read_to_string(index)?
     } else {
         String::new()
@@ -274,11 +276,9 @@ pub fn add(args: &[String]) -> Result<i32> {
     let dur = Regex::new(r#"data-duration="([^"]+)""#)?;
     for file in res["written"].as_array().context("파일 목록 없음")? {
         let path = Path::new(s(file));
-        let rel = path
-            .strip_prefix(&project)?
-            .to_string_lossy()
-            .replace('\\', "/");
-        ensure!(!rel.split('/').any(|x| x == ".."), "프로젝트 밖의 파일");
+        let relative = path.strip_prefix(&project)?;
+        let path = crate::paths::output(&project, relative)?;
+        let rel = relative.to_string_lossy().replace('\\', "/");
         match path
             .extension()
             .unwrap_or_default()

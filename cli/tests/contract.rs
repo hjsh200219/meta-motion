@@ -161,6 +161,19 @@ printf 'ok\n{"ok":true,"written":["%s/part.html","%s/img/photo.jpg"],"snippet":"
             assert!(text.contains(note), "{text}");
         }
     }
+    fs::remove_file(dir.join("part.html")).unwrap();
+    let outside = tempfile::NamedTempFile::new().unwrap();
+    std::os::unix::fs::symlink(outside.path(), dir.join("part.html")).unwrap();
+    let linked = support::cli()
+        .env("PATH", &dir)
+        .args(["registry-add", "instagram-follow", "--dir"])
+        .arg(&dir)
+        .output()
+        .unwrap();
+    assert!(
+        !linked.status.success() && String::from_utf8_lossy(&linked.stderr).contains("링크"),
+        "{linked:?}"
+    );
 }
 
 mod support;

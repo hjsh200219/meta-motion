@@ -14,14 +14,17 @@ fn git(dir: &Path, args: &[&str]) -> Result<String> {
     crate::tools::git(Some(dir), args)
 }
 pub fn sync(dir: &Path, repo: &str, commit: Option<&str>) -> Result<String> {
+    crate::paths::prepare_cache(dir.parent().context("캐시 폴더 없음")?)?;
+    crate::paths::check_root(dir)?;
+    if fs::symlink_metadata(dir.join(".git")).is_ok() {
+        crate::paths::directory(dir, ".git")?;
+    }
     let name = dir
         .file_name()
         .context("캐시 이름 없음")?
         .to_str()
         .context("캐시 경로 오류")?;
     if !dir.join(".git").exists() {
-        let parent = dir.parent().context("캐시 폴더 없음")?;
-        fs::create_dir_all(parent)?;
         crate::tools::git(
             None,
             &[
@@ -123,14 +126,17 @@ fn data() -> PathBuf {
 pub fn build() -> Result<i32> {
     let dir = cache("cokacmotion");
     let commit = sync(&dir, REPO, None)?;
-    let src = read_json(&dir.join("skills/aimotion/index.json"))?;
+    let src = read_json(&crate::paths::file(&dir, "skills/aimotion/index.json")?)?;
     let out = convert(
         &src,
         &commit,
         &chrono::Local::now().date_naive().to_string(),
         150,
     )?;
-    fs::write(data(), crate::pretty(&out, 1) + "\n")?;
+    fs::write(
+        crate::paths::output(&skill().join("data"), "cokac.json")?,
+        crate::pretty(&out, 1) + "\n",
+    )?;
     println!(
         "cokac.json: {}개 · 커밋 {commit} · 분류 {}개",
         array(&out["items"]).len(),
@@ -170,15 +176,26 @@ fn find<'a>(idx: &'a Value, words: &[&str], group: &str) -> Vec<&'a Value> {
 }
 fn paths(dir: &Path, ext: &[&str]) -> Result<Vec<String>> {
     let mut files = Vec::new();
+    crate::paths::check_root(dir)?;
     if dir.exists() {
         for item in fs::read_dir(dir)? {
-            let file = item?.path();
+            let item = item?;
+            ensure!(
+                !item.file_type()?.is_symlink(),
+                "기법 캐시의 링크는 읽지 않습니다: {}",
+                item.path().display()
+            );
+            let file = item.path();
             if file
                 .extension()
                 .and_then(|x| x.to_str())
                 .is_some_and(|e| ext.contains(&e))
             {
-                files.push(file.display().to_string());
+                files.push(
+                    crate::paths::file(dir, item.file_name())?
+                        .display()
+                        .to_string(),
+                );
             }
         }
     }
@@ -187,12 +204,18 @@ fn paths(dir: &Path, ext: &[&str]) -> Result<Vec<String>> {
 }
 fn notes(idx: &Value, d: &Value, dir: &Path) -> Result<String> {
     let id = s(&d["id"]);
+    crate::paths::component(id)?;
+    crate::paths::check_root(dir)?;
     let demo = dir.join("skills/aimotion/demos").join(id);
-    let body = if let Some(file) = ["NOTES.md", "notes.md"]
-        .map(|n| demo.join(n))
-        .iter()
-        .find(|p| p.exists())
-    {
+    crate::paths::check_root(&demo)?;
+    let mut note = None;
+    for name in ["NOTES.md", "notes.md"] {
+        if let Some(path) = crate::paths::optional_file(&demo, name)? {
+            note = Some(path);
+            break;
+        }
+    }
+    let body = if let Some(file) = note {
         fs::read_to_string(file)?.replace("\r\n", "\n")
     } else {
         format!(
@@ -291,6 +314,24 @@ pub fn run(args: &[String]) -> Result<i32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(unix)]
+    #[test]
+    fn cached_demo_notes_and_sources_reject_links() {
+        use std::os::unix::fs::symlink;
+        let dir = tempfile::tempdir().unwrap();
+        let demo = dir.path().join("skills/aimotion/demos/demo");
+        fs::create_dir_all(&demo).unwrap();
+        let outside = dir.path().join("outside.md");
+        fs::write(&outside, "outside content").unwrap();
+        symlink(&outside, demo.join("NOTES.md")).unwrap();
+        let index = json!({"rule":"rule","source":"https://example.invalid","license":"MIT","commit":"1234567"});
+        let item = json!({"id":"demo","number":1,"title":"제목","tech":"기법","libraries":[],"cautions":[]});
+        assert!(notes(&index, &item, dir.path()).is_err());
+        fs::remove_file(demo.join("NOTES.md")).unwrap();
+        symlink(&outside, demo.join("main.js")).unwrap();
+        assert!(notes(&index, &item, dir.path()).is_err());
+        assert!(notes(&index, &json!({"id":"../escape"}), dir.path()).is_err());
+    }
     #[test]
     fn convert_search_and_notes() -> Result<()> {
         let src = json!({"principle":"기술만 가져간다.","groups":["웹 그래픽",{"name":"GSAP"}],"demos":[
@@ -321,7 +362,7 @@ mod tests {
         assert_eq!(pick(&idx, "04-sketch").unwrap()["number"], 4);
         assert!(pick(&idx, "9").is_none());
         let t = tempfile::tempdir()?;
-        let demo = t.path().join("skills/aimotion/demos/01-svg-ink");
+        let demo = t.path().join("skills/aimotion/demos").join("01-svg-ink");
         fs::create_dir_all(&demo)?;
         fs::write(
             demo.join("NOTES.md"),
@@ -348,6 +389,9 @@ mod tests {
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
+            std::os::unix::fs::symlink("a.txt", src.join("link"))?;
+            git(&src, &["add", "link"])?;
+            assert!(git(&src, &["ls-files", "-s", "link"])?.starts_with("120000 "));
             let hooks = src.join("project-hooks");
             fs::create_dir(&hooks)?;
             let hook = hooks.join("pre-commit");
@@ -373,8 +417,22 @@ mod tests {
         let second = make("2")?;
         assert!(!src.join("hook-ran").exists());
         let url = url::Url::from_directory_path(&src).unwrap();
-        let dst = t.path().join("cache");
+        let parent = t.path().join("cache");
+        fs::create_dir(&parent)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&parent, fs::Permissions::from_mode(0o755))?;
+        }
+        let dst = parent.join("kit");
         assert_eq!(sync(&dst, url.as_str(), Some(&first))?, first);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(fs::metadata(&parent)?.permissions().mode() & 0o777, 0o700);
+            assert!(!dst.join("link").is_symlink());
+            assert_eq!(fs::read_to_string(dst.join("link"))?, "a.txt");
+        }
         assert_eq!(sync(&dst, url.as_str(), None)?, second);
         assert!(
             sync(&dst, url.as_str(), Some(&"0".repeat(40)))

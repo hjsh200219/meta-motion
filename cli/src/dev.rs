@@ -89,12 +89,20 @@ pub(crate) fn save(path: &Path, v: &Value, newline: bool) -> Result<()> {
     if newline {
         t.push('\n')
     }
-    fs::write(path, t)?;
-    Ok(())
+    crate::paths::write(
+        path.parent().context("자료 폴더 없음")?,
+        path.file_name()
+            .and_then(|v| v.to_str())
+            .context("자료 이름 없음")?,
+        t,
+    )
 }
 pub(crate) fn read_or(path: &Path, default: Value) -> Result<Value> {
-    if path.exists() {
-        crate::read_json(path)
+    if let Some(file) = crate::paths::optional_file(
+        path.parent().context("자료 폴더 없음")?,
+        path.file_name().context("자료 이름 없음")?,
+    )? {
+        crate::read_json(&file)
     } else {
         Ok(default)
     }

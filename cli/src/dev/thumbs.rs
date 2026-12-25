@@ -1,4 +1,5 @@
 use super::*;
+use crate::paths;
 fn duration(text: &str, it: &Value) -> f64 {
     let mut d = cap(
         r#"data-composition-id="[^"]+"[^>]*?data-duration="([\d.]+)""#,
@@ -66,31 +67,7 @@ fn to_jpg(src: &Path, dst: &Path) -> Result<i64> {
     contrast(dst)
 }
 fn copy_tree(src: &Path, dst: &Path) -> Result<()> {
-    fs::create_dir_all(dst)?;
-    for e in fs::read_dir(src)? {
-        let e = e?;
-        let dest = dst.join(e.file_name());
-        if e.file_type()?.is_dir() {
-            copy_tree(&e.path(), &dest)?
-        } else {
-            fs::copy(e.path(), dest)?;
-        }
-    }
-    Ok(())
-}
-fn safe_join(root: &Path, name: &str) -> Option<PathBuf> {
-    let p = Path::new(name);
-    if p.is_absolute()
-        || p.components().any(|c| {
-            matches!(
-                c,
-                std::path::Component::ParentDir | std::path::Component::Prefix(_)
-            )
-        })
-    {
-        return None;
-    }
-    Some(root.join(p))
+    paths::copy_tree(src, dst, |_| false)
 }
 fn official(it: &Value, out: &Path) -> Result<i64> {
     let url = s(&it["preview"]["poster"]);
@@ -111,6 +88,11 @@ fn official(it: &Value, out: &Path) -> Result<i64> {
         .split('?')
         .next()
         .unwrap_or("img");
+    let suffix = if suffix.len() <= 10 && suffix.bytes().all(|b| b.is_ascii_alphanumeric()) {
+        suffix
+    } else {
+        "img"
+    };
     let mut tmp = tempfile::Builder::new()
         .suffix(&format!(".{suffix}"))
         .tempfile()?;
@@ -141,6 +123,7 @@ fn shoot(proj: &Path, t: f64, dir: &Path) -> Option<PathBuf> {
     if !o.status.success() {
         return None;
     }
+    paths::check_root(dir).ok()?;
     let mut pngs = fs::read_dir(dir)
         .ok()?
         .filter_map(|e| e.ok())
@@ -148,23 +131,24 @@ fn shoot(proj: &Path, t: f64, dir: &Path) -> Option<PathBuf> {
         .filter(|p| p.extension().is_some_and(|x| x == "png"))
         .collect::<Vec<_>>();
     pngs.sort();
-    pngs.into_iter().next()
+    paths::file(dir, pngs.first()?.file_name()?).ok()
 }
 fn attempts(it: &Value, d: &Path, f: &Path) -> Result<Vec<String>> {
-    let mut html = vec![fs::read_to_string(f)?];
-    let main = d.join(format!("{}.html", s(&it["name"])));
-    let raw = fs::read_to_string(&main).unwrap_or_default();
+    let mut html = vec![fs::read_to_string(paths::file(d, f.strip_prefix(d)?)?)?];
+    let main = format!("{}.html", paths::component(s(&it["name"]))?);
+    let raw = paths::optional_file(d, &main)?
+        .map(fs::read_to_string)
+        .transpose()?
+        .unwrap_or_default();
     let cid = cap(r#"data-composition-id="([^"]+)""#, &raw);
-    let meta = crate::read_json(&d.join("registry-item.json"))?;
+    let meta = crate::read_json(&paths::file(d, "registry-item.json")?)?;
     let target = meta["files"]
         .as_array()
-        .and_then(|a| {
-            a.iter()
-                .find(|x| s(&x["path"]) == main.file_name().unwrap().to_str().unwrap_or(""))
-        })
+        .and_then(|a| a.iter().find(|x| s(&x["path"]) == main))
         .map(|x| s(&x["target"]))
         .unwrap_or("");
     if !cid.is_empty() && !target.is_empty() {
+        paths::output(d, target)?;
         let w = it["dimensions"]["width"].as_u64().unwrap_or(1920);
         let h = it["dimensions"]["height"].as_u64().unwrap_or(1080);
         let dur = duration(&raw, it);
@@ -178,29 +162,20 @@ fn attempts(it: &Value, d: &Path, f: &Path) -> Result<Vec<String>> {
     Ok(html)
 }
 fn thumb(it: &Value, out: &Path) -> Result<String> {
-    let d = hf::item_dir(it);
-    let f = if d.join("demo.html").exists() {
-        d.join("demo.html")
-    } else {
-        d.join(format!("{}.html", s(&it["name"])))
-    };
-    if !f.exists() {
+    let d = hf::item_dir(it)?;
+    let main = paths::optional_file(&d, format!("{}.html", s(&it["name"])))?;
+    let Some(f) = paths::optional_file(&d, "demo.html")?.or(main) else {
         return Ok("no-html".into());
-    }
+    };
     let tmp = tempfile::tempdir()?;
     let proj = tmp.path().join("p");
     copy_tree(&d, &proj)?;
-    let meta = crate::read_json(&d.join("registry-item.json"))?;
+    let meta = crate::read_json(&paths::file(&d, "registry-item.json")?)?;
     for x in meta["files"].as_array().unwrap_or(&vec![]) {
-        if let (Some(src), Some(dst)) = (
-            safe_join(&d, s(&x["path"])),
-            safe_join(&proj, s(&x["target"])),
-        ) && src.is_file()
-            && fs::canonicalize(&src)?.starts_with(fs::canonicalize(&d)?)
-        {
-            fs::create_dir_all(dst.parent().unwrap())?;
-            fs::copy(src, dst)?;
-        }
+        let src = paths::file(&d, s(&x["path"]))?;
+        let dst = paths::output(&proj, s(&x["target"]))?;
+        fs::create_dir_all(dst.parent().unwrap())?;
+        fs::copy(src, dst)?;
     }
     let mut best = 0;
     let mut found = false;
@@ -240,6 +215,7 @@ fn thumb(it: &Value, out: &Path) -> Result<String> {
     Ok("snapshot-failed".into())
 }
 pub fn run(args: &[String]) -> Result<i32> {
+    paths::check_root(&cache().join("registry"))?;
     anyhow::ensure!(
         cache().join("registry").exists(),
         "캐시 클론이 없다 — build_hf.py 를 먼저 실행"
@@ -247,6 +223,11 @@ pub fn run(args: &[String]) -> Result<i32> {
     let reg = crate::read_json(&data().join("hf_registry.json"))?;
     let items = reg["items"].as_array().context("items")?;
     let out = data().join("hf_thumb");
+    paths::check_root(&out)?;
+    for it in items {
+        let name = paths::component(s(&it["name"]))?;
+        paths::output(&out, format!("{name}.jpg"))?;
+    }
     fs::create_dir_all(&out)?;
     let only = opt(args, "--only").map(|x| x.split(',').collect::<HashSet<_>>());
     let force = args.iter().any(|x| x == "--force");
@@ -298,16 +279,19 @@ pub fn run(args: &[String]) -> Result<i32> {
     Ok(if bad.is_empty() { 0 } else { 1 })
 }
 fn clip(e: &Value, dir: &Path) -> Result<Option<String>> {
-    let id = s(&e["id"]);
+    let id = paths::component(s(&e["id"]))?;
     let video = s(&e["video"]);
     if !media_url(video) {
         return Ok(Some(format!("{id}: 영상 주소 아님")));
     }
-    let f = dir.join(format!("{id}.mp4"));
+    let f = paths::output(dir, format!("{id}.mp4"))?;
     if f.exists() {
         return Ok(None);
     }
-    let tmp = f.with_extension("part.mp4");
+    let tmp = tempfile::Builder::new()
+        .suffix(".part.mp4")
+        .tempfile_in(dir)?
+        .into_temp_path();
     let o = command(
         "ffmpeg",
         &[
@@ -346,7 +330,6 @@ fn clip(e: &Value, dir: &Path) -> Result<Option<String>> {
         1800,
     )?;
     if !o.status.success() {
-        fs::remove_file(&tmp).ok();
         let tail = String::from_utf8_lossy(&o.stderr)
             .chars()
             .rev()
@@ -357,7 +340,7 @@ fn clip(e: &Value, dir: &Path) -> Result<Option<String>> {
             .collect::<String>();
         return Ok(Some(format!("{id}: {tail}")));
     }
-    fs::rename(tmp, f)?;
+    tmp.persist(f)?;
     Ok(None)
 }
 pub fn fetch_posters(args: &[String]) -> Result<i32> {
@@ -365,6 +348,7 @@ pub fn fetch_posters(args: &[String]) -> Result<i32> {
     let items = source.as_array().context("items")?;
     let clips = args.iter().any(|x| x == "--clips");
     let out = data().join(if clips { "clips" } else { "posters" });
+    paths::check_root(&out)?;
     fs::create_dir_all(&out)?;
     let mut got = 0;
     let mut bad = 0;
@@ -390,16 +374,15 @@ pub fn fetch_posters(args: &[String]) -> Result<i32> {
             if !url.starts_with("https://") {
                 continue;
             }
-            let file = out.join(format!(
-                "{}.{}",
-                s(&e["id"]),
-                url.rsplit('.').next().unwrap_or("")
-            ));
+            let id = paths::component(s(&e["id"]))?;
+            let suffix = paths::component(url.rsplit('.').next().unwrap_or(""))?;
+            let name = format!("{id}.{suffix}");
+            let file = paths::output(&out, &name)?;
             if file.exists() {
                 continue;
             }
             match get(url, false).and_then(|b| {
-                fs::write(file, b)?;
+                paths::write(&out, &name, b)?;
                 Ok(())
             }) {
                 Ok(()) => got += 1,
@@ -417,4 +400,58 @@ pub fn fetch_posters(args: &[String]) -> Result<i32> {
         out.display()
     );
     Ok(if bad > 0 { 1 } else { 0 })
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::symlink;
+
+    #[test]
+    fn registry_copy_rejects_linked_entries() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let item = tmp.path().join("registry/blocks/sample");
+        fs::create_dir_all(item.join("assets"))?;
+        let outside = tmp.path().join("private.txt");
+        fs::write(&outside, "outside")?;
+        symlink(&outside, item.join("assets/linked.txt"))?;
+        let dest = tmp.path().join("copy");
+        assert!(copy_tree(&item, &dest).is_err(), "linked asset was copied");
+        assert!(!dest.join("assets/linked.txt").exists());
+        fs::remove_file(item.join("assets/linked.txt"))?;
+        symlink(tmp.path(), item.join("assets/parent"))?;
+        assert!(copy_tree(&item, &dest).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn registry_attempts_reject_unsafe_inputs() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let d = tmp.path().join("item");
+        fs::create_dir(&d)?;
+        let it = json!({"name":"sample"});
+        let outside = tmp.path().join("private.html");
+        fs::write(&outside, "<div>outside</div>")?;
+        let demo = d.join("demo.html");
+        let main = d.join("sample.html");
+        let meta = d.join("registry-item.json");
+        fs::write(&meta, r#"{"files":[]}"#)?;
+        symlink(&outside, &demo)?;
+        assert!(attempts(&it, &d, &demo).is_err(), "linked demo was read");
+        fs::remove_file(&demo)?;
+        fs::write(&demo, "<div>normal</div>")?;
+        assert!(attempts(&it, &d, &outside).is_err());
+        symlink(&outside, &main)?;
+        assert!(attempts(&it, &d, &demo).is_err());
+        fs::remove_file(&main)?;
+        fs::remove_file(&meta)?;
+        let outside_json = tmp.path().join("private.json");
+        fs::write(&outside_json, "{}")?;
+        symlink(&outside_json, &meta)?;
+        assert!(attempts(&it, &d, &demo).is_err());
+        fs::remove_file(&meta)?;
+        fs::write(&meta, "{}")?;
+        assert_eq!(attempts(&it, &d, &demo)?, ["<div>normal</div>"]);
+        Ok(())
+    }
 }

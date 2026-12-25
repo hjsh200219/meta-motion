@@ -24,6 +24,42 @@ cache=
 lock_owned=0
 tmp=
 run_error=
+cache_checked=0
+reject_cache() {
+    if [[ "$session" != 1 ]]; then printf 'meta-motion: 캐시 링크·형식·소유권을 확인하세요. %s\n' "$1" >&2; fi
+    exit 1
+}
+check_entry() {
+    [[ ! -L "$1" ]] || reject_cache "$1"
+    if [[ -e "$1" ]]; then
+        [[ -O "$1" ]] || reject_cache "$1"
+        if [[ "$2" == directory ]]; then [[ -d "$1" ]] || reject_cache "$1"
+        else [[ -f "$1" ]] || reject_cache "$1"; fi
+    fi
+}
+prepare_cache() {
+    local remaining_path=$cache current=/ part
+    remaining_path=${remaining_path#/}
+    while [[ -n "$remaining_path" ]]; do
+        part=${remaining_path%%/*}
+        if [[ "$remaining_path" == */* ]]; then remaining_path=${remaining_path#*/}; else remaining_path=; fi
+        [[ -n "$part" && "$part" != . && "$part" != .. ]] || reject_cache "$cache"
+        current=${current%/}/$part
+        [[ ! -L "$current" ]] || reject_cache "$current"
+        if [[ -e "$current" ]]; then [[ -d "$current" ]] || reject_cache "$current"
+        else
+            mkdir "$current" 2>/dev/null || [[ -d "$current" && ! -L "$current" ]] || reject_cache "$current"
+        fi
+        if [[ "$current" == "$cache_base/meta-motion" || "$current" == "$cache_base/meta-motion/"* ]]; then
+            check_entry "$current" directory
+            chmod 700 "$current" || reject_cache "$current"
+        fi
+    done
+    for part in "$exe" failed-at last-error.log; do check_entry "$cache/$part" file; done
+    check_entry "$cache/install.lock" directory
+    check_entry "$cache/install.lock/pid" file
+    cache_checked=1
+}
 cleanup_launcher() {
     if [[ -n "$run_error" ]]; then rm -f "$run_error"; fi
     if [[ -n "$tmp" ]]; then rm -rf "$tmp"; fi
@@ -31,12 +67,16 @@ cleanup_launcher() {
 }
 trap cleanup_launcher EXIT
 record_failure() {
-    local message=$1 stamp
-    [[ -n "$cache" && -d "$cache" ]] || return 0
+    local message=$1 stamp error_file failed_file
+    [[ "$cache_checked" == 1 && -n "$cache" && -d "$cache" ]] || return 0
+    check_entry "$cache/last-error.log" file
+    check_entry "$cache/failed-at" file
     stamp=$(date +%s) || return 0
     # 두 파일 모두 같은 파일시스템에서 완성한 뒤 교체한다.
-    printf '%s\n' "$message" > "$cache/.error.$$" && mv -f "$cache/.error.$$" "$cache/last-error.log"
-    printf '%s\n' "$stamp" > "$cache/.failed.$$" && mv -f "$cache/.failed.$$" "$cache/failed-at"
+    error_file=$(mktemp "$cache/.error.XXXXXXXX") || return 0
+    failed_file=$(mktemp "$cache/.failed.XXXXXXXX") || { rm -f "$error_file"; return 0; }
+    printf '%s\n' "$message" > "$error_file" && mv -f "$error_file" "$cache/last-error.log"
+    printf '%s\n' "$stamp" > "$failed_file" && mv -f "$failed_file" "$cache/failed-at"
 }
 fail_launcher() {
     record_failure "$1" || true
@@ -66,10 +106,22 @@ case "$(uname -s)/$(uname -m)" in
 esac
 cache_base=${XDG_CACHE_HOME:-"$HOME/.cache"}
 case "$cache_base" in /*) ;; *) cache_base="$HOME/.cache" ;; esac
+while [[ "$cache_base" == */ ]]; do cache_base=${cache_base%/}; done
+# macOS의 표준 임시 경로 별칭만 허용한다. 캐시 자체의 링크는 해석하지 않는다.
+if [[ "$OSTYPE" == darwin* ]]; then
+    case "$cache_base/" in
+        /var/*|/tmp/*)
+            first=${cache_base#/}
+            first=${first%%/*}
+            if [[ -L "/$first" && $(readlink "/$first") == "private/$first" ]]; then
+                cache_base=/private$cache_base
+            fi ;;
+    esac
+fi
 [[ "$cache_base" == /* ]] || fail_launcher '캐시에는 절대 경로가 필요합니다.'
 cache=$cache_base/meta-motion/bin/$version/$target
 binary=$cache/$exe
-mkdir -p "$cache" || fail_launcher "캐시 폴더를 만들 수 없습니다. $cache 쓰기 권한을 확인하세요."
+prepare_cache
 check_cooldown() {
     [[ "$session" == 1 && -r "$cache/failed-at" ]] || return 0
     read -r failed < "$cache/failed-at" || failed=
@@ -78,6 +130,7 @@ check_cooldown() {
 }
 check_cooldown
 run_binary() {
+    check_entry "$binary" file
     if [[ "$session" == 1 ]]; then
         run_error=$(mktemp "$cache/.run.XXXXXXXX") || fail_launcher '서체 설치 오류를 기록할 임시 파일을 만들 수 없습니다.'
         if "$binary" "$@" >/dev/null 2>"$run_error"; then
@@ -98,6 +151,8 @@ if [[ -x "$binary" && "$session" != 1 ]]; then run_binary "$@"; fi
 lock="$cache/install.lock"
 empty_attempts=0
 while ! mkdir "$lock" 2>/dev/null; do
+    check_entry "$lock" directory
+    check_entry "$lock/pid" file
     owner=
     if [[ -r "$lock/pid" ]]; then read -r owner < "$lock/pid" || owner=; fi
     if [[ "$owner" =~ ^[0-9]+$ ]] && kill -0 "$owner" 2>/dev/null; then
@@ -148,8 +203,18 @@ if command -v curl >/dev/null && fetch_release_file "$archive"; then
     fi
     [[ "${actual%% *}" == "$expected" ]] || fail_launcher 'SHA256 불일치로 실행을 중단했습니다. 릴리스의 SHA256SUMS를 확인하세요.'
     if [[ "$suffix" == zip ]]; then
+        members=$(unzip -Z1 "$tmp/$archive") || fail_launcher '릴리스 zip 목록을 읽지 못했습니다.'
+        [[ "$members" == "$exe" ]] || fail_launcher '릴리스 zip에는 실행 파일 한 개만 있어야 합니다.'
+        listing=$(unzip -Z -l "$tmp/$archive") || fail_launcher '릴리스 zip 속성을 읽지 못했습니다.'
+        if awk -v file="$exe" '$NF==file && $1 ~ /^l/ {bad=1} END {exit !bad}' <<< "$listing"; then
+            fail_launcher '릴리스 zip의 링크는 실행하지 않습니다.'
+        fi
         unzip -p "$tmp/$archive" "$exe" >"$tmp/$exe" || fail_launcher 'Git Bash의 unzip과 릴리스 zip 파일을 확인하세요.'
     else
+        members=$(tar -tzf "$tmp/$archive") || fail_launcher '릴리스 압축 목록을 읽지 못했습니다.'
+        [[ "$members" == "$exe" ]] || fail_launcher '릴리스 압축에는 실행 파일 한 개만 있어야 합니다.'
+        listing=$(tar -tvzf "$tmp/$archive") || fail_launcher '릴리스 압축 속성을 읽지 못했습니다.'
+        [[ "$listing" == -* ]] || fail_launcher '릴리스 압축의 링크는 실행하지 않습니다.'
         tar -xzOf "$tmp/$archive" "$exe" >"$tmp/$exe" || fail_launcher '릴리스 압축 파일을 확인하세요.'
     fi
 else

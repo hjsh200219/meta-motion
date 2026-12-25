@@ -120,7 +120,7 @@ pub fn command(program: &str) -> Result<(TempDir, Command)> {
                 .env("GIT_TERMINAL_PROMPT", "0")
                 .arg("-c")
                 .arg(hooks)
-                .args(["-c", "core.fsmonitor=false"]);
+                .args(["-c", "core.fsmonitor=false", "-c", "core.symlinks=false"]);
         }
         _ => {}
     }

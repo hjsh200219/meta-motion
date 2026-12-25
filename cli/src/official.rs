@@ -4,7 +4,7 @@ use regex::Regex;
 use serde_json::{Value, json};
 use std::{
     collections::HashSet,
-    io::{Read, Write},
+    io::Read,
     net::{IpAddr, ToSocketAddrs},
     path::Path,
     time::Duration,
@@ -272,18 +272,21 @@ pub fn save_with(
     if screens {
         images.retain(|m| m["kind"] == "screen");
     }
+    crate::paths::output(out, "official.json")?;
     std::fs::create_dir_all(out)?;
     let names = file_names(&images);
-    for (m, name) in images.iter_mut().zip(names) {
+    for name in &names {
         if name.contains(['/', '\\']) {
             bail!("이미지 파일 이름에 경로 문자가 있음: {name}");
         }
-        let mut file = std::fs::File::create(out.join(&name))?;
-        file.write_all(&get(m["url"].as_str().unwrap())?)?;
+        crate::paths::output(out, name)?;
+    }
+    for (m, name) in images.iter_mut().zip(names) {
+        crate::paths::write(out, &name, get(m["url"].as_str().unwrap())?)?;
         m["file"] = json!(name);
     }
     let rec = json!({"page":page,"official":is_official(page),"fetched":today,"images":images});
-    std::fs::write(out.join("official.json"), crate::pretty(&rec, 2))?;
+    crate::paths::write(out, "official.json", crate::pretty(&rec, 2))?;
     Ok(rec)
 }
 pub fn run(args: &[String]) -> Result<i32> {
@@ -332,6 +335,31 @@ pub fn run(args: &[String]) -> Result<i32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(unix)]
+    #[test]
+    fn reject_linked_downloads() -> Result<()> {
+        for name in ["official.json", "01-screen.png"] {
+            let tmp = tempfile::tempdir()?;
+            let outside = tmp.path().join("outside");
+            let out = tmp.path().join("out");
+            std::fs::create_dir(&out)?;
+            std::fs::write(&outside, "safe")?;
+            std::os::unix::fs::symlink(&outside, out.join(name))?;
+            assert!(
+                save_with(
+                    "https://support.apple.com/",
+                    r#"<img src="/screen.png">"#,
+                    &out,
+                    "2026-11-07",
+                    false,
+                    |_| Ok(vec![0])
+                )
+                .is_err()
+            );
+            assert_eq!(std::fs::read_to_string(outside)?, "safe");
+        }
+        Ok(())
+    }
     #[test]
     fn safe_sources_and_caps() {
         for url in [

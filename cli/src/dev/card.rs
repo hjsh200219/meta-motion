@@ -104,9 +104,14 @@ fn ask(c: &Value, note: &str) -> Result<String> {
 }
 pub fn run(args: &[String]) -> Result<i32> {
     let out = data().join("anim");
+    crate::paths::check_root(&out)?;
     fs::create_dir_all(&out)?;
     let mut idx = read_or(&out.join("index.json"), json!({}))?;
-    let cards = crate::read_json(&data().join("motion.json"))?;
+    let cards = crate::read_json(&crate::paths::file(&data(), "motion.json")?)?;
+    for card in cards.as_array().context("cards")? {
+        let code = crate::paths::component(s(&card["code"]))?;
+        crate::paths::output(&out, format!("{code}.html"))?;
+    }
     let only = opt(args, "--only").map(|x| x.split(',').collect::<HashSet<_>>());
     let mut todo = cards
         .as_array()
@@ -177,8 +182,9 @@ fn make(c: &Value, out: &Path) -> Result<Option<String>> {
         let bad = check(&body);
         if bad.is_empty() {
             let code = s(&c["code"]);
-            fs::write(
-                out.join(format!("{code}.html")),
+            crate::paths::write(
+                out,
+                &format!("{code}.html"),
                 format!(
                     "{}{}\n</html>\n",
                     include_str!("build_card_anim-harness.txt").replace("{code}", code),
