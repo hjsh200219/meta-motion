@@ -92,7 +92,6 @@ while [[ -L "$script" ]]; do
 done
 root=$(cd -P "$(dirname "$script")/.." && pwd)
 cd "$root"
-export META_MOTION_ROOT="$root" META_PLUGIN_ROOT="$root"
 version=$(sed -nE 's/.*"version"[[:space:]]*:[[:space:]]*"([0-9]+\.[0-9]+\.[0-9]+)".*/\1/p' "$root/.claude-plugin/plugin.json")
 [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail_launcher 'plugin.json의 버전을 확인하세요.'
 exe=meta-motion
@@ -104,6 +103,12 @@ case "$(uname -s)/$(uname -m)" in
     MINGW*/x86_64|MSYS*/x86_64|CYGWIN*/x86_64) target=x86_64-pc-windows-msvc; exe=meta-motion.exe; suffix=zip ;;
     *) fail_launcher 'macOS arm64·x64, Windows x64(Git Bash), Linux x64에서 실행하세요.' ;;
 esac
+# Git Bash의 자동 변환은 D:/...를 만든다. 직접 실행과 같은 Windows 경로를 전달한다.
+native_root=$root
+if [[ "$exe" == meta-motion.exe ]]; then
+    native_root=$(cygpath -w "$root") || fail_launcher 'Git Bash에서 플러그인 경로를 변환하지 못했습니다.'
+fi
+export META_MOTION_ROOT="$native_root" META_PLUGIN_ROOT="$native_root"
 cache_base=${XDG_CACHE_HOME:-"$HOME/.cache"}
 case "$cache_base" in /*) ;; *) cache_base="$HOME/.cache" ;; esac
 while [[ "$cache_base" == */ ]]; do cache_base=${cache_base%/}; done

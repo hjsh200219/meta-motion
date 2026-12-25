@@ -55,14 +55,24 @@ cat > tools/uname <<'UNAME'
 #!/bin/bash
 if [[ "$1" == -s ]]; then echo "${TEST_OS:-Linux}"; else echo "${TEST_ARCH:-x86_64}"; fi
 UNAME
+cat > tools/cygpath <<'CYGPATH'
+#!/bin/bash
+[[ "$1" == -w && -f "$2/.claude-plugin/plugin.json" ]] || exit 2
+printf '%s\n' 'D:\plugin dir'
+CYGPATH
 cat > site/meta-motion <<'APP'
 #!/bin/bash
+if [[ ${TEST_OS:-} == MINGW* ]]; then
+    [[ "$META_MOTION_ROOT" == 'D:\plugin dir' && "$META_PLUGIN_ROOT" == "$META_MOTION_ROOT" ]] || exit 20
+elif [[ ! -f "$META_MOTION_ROOT/.claude-plugin/plugin.json" ]]; then
+    exit 19
+fi
 if [[ "$1" == fonts && "$2" == install ]]; then
     echo install >>"$LOG"
     if [[ -n ${SLOW_INSTALL:-} ]]; then sleep 1; fi
     exit "${STATUS:-0}"
 fi
-[[ "$1" == fonts && "$2" == '한글 인자' && -f "$META_MOTION_ROOT/.claude-plugin/plugin.json" ]] || exit 19
+[[ "$1" == fonts && "$2" == '한글 인자' ]] || exit 19
 echo OK
 exit "${STATUS:-0}"
 APP
