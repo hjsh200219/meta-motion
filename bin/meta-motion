@@ -1,0 +1,169 @@
+#!/bin/bash -p
+# Bash 3.2 실행기. 세션에서는 다운로드만 시도하고 로컬 빌드를 시작하지 않는다.
+set -euo pipefail
+unset CDPATH BASH_ENV ENV
+umask 077
+invocation_dir=$(pwd -P)
+safe_path=
+remaining=${PATH:-}:
+while [[ -n "$remaining" ]]; do
+    entry=${remaining%%:*}
+    remaining=${remaining#*:}
+    case "$entry" in
+        /*) ;;
+        *) continue ;;
+    esac
+    case "$entry" in */node_modules/.bin|*/node_modules/.bin/) continue ;; esac
+    [[ -d "$entry" && ! "$entry" -ef "$invocation_dir" ]] || continue
+    safe_path=${safe_path:+$safe_path:}$entry
+done
+[[ -n "$safe_path" ]] || { echo 'meta-motion: PATH에서 안전한 실행 경로를 찾을 수 없습니다.' >&2; exit 1; }
+export PATH=$safe_path NoDefaultCurrentDirectoryInExePath=1
+session=${META_MOTION_SESSION_START:-0}
+cache=
+lock_owned=0
+tmp=
+run_error=
+cleanup_launcher() {
+    if [[ -n "$run_error" ]]; then rm -f "$run_error"; fi
+    if [[ -n "$tmp" ]]; then rm -rf "$tmp"; fi
+    if [[ "$lock_owned" == 1 ]]; then rm -rf "$cache/install.lock"; fi
+}
+trap cleanup_launcher EXIT
+record_failure() {
+    local message=$1 stamp
+    [[ -n "$cache" && -d "$cache" ]] || return 0
+    stamp=$(date +%s) || return 0
+    # 두 파일 모두 같은 파일시스템에서 완성한 뒤 교체한다.
+    printf '%s\n' "$message" > "$cache/.error.$$" && mv -f "$cache/.error.$$" "$cache/last-error.log"
+    printf '%s\n' "$stamp" > "$cache/.failed.$$" && mv -f "$cache/.failed.$$" "$cache/failed-at"
+}
+fail_launcher() {
+    record_failure "$1" || true
+    if [[ "$session" == 1 ]]; then exit 0; fi
+    printf 'meta-motion: %s\n' "$1" >&2
+    exit 1
+}
+trap 'fail_launcher "실행 파일 준비가 중단됐습니다."' INT TERM
+script=$0
+while [[ -L "$script" ]]; do
+    link=$(readlink "$script")
+    case "$link" in /*) script=$link ;; *) script=$(dirname "$script")/$link ;; esac
+done
+root=$(cd -P "$(dirname "$script")/.." && pwd)
+cd "$root"
+export META_MOTION_ROOT="$root" META_PLUGIN_ROOT="$root"
+version=$(sed -nE 's/.*"version"[[:space:]]*:[[:space:]]*"([0-9]+\.[0-9]+\.[0-9]+)".*/\1/p' "$root/.claude-plugin/plugin.json")
+[[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail_launcher 'plugin.json의 버전을 확인하세요.'
+exe=meta-motion
+suffix=tar.gz
+case "$(uname -s)/$(uname -m)" in
+    Darwin/arm64) target=aarch64-apple-darwin ;;
+    Darwin/x86_64) target=x86_64-apple-darwin ;;
+    Linux/x86_64) target=x86_64-unknown-linux-gnu ;;
+    MINGW*/x86_64|MSYS*/x86_64|CYGWIN*/x86_64) target=x86_64-pc-windows-msvc; exe=meta-motion.exe; suffix=zip ;;
+    *) fail_launcher 'macOS arm64·x64, Windows x64(Git Bash), Linux x64에서 실행하세요.' ;;
+esac
+cache_base=${XDG_CACHE_HOME:-"$HOME/.cache"}
+case "$cache_base" in /*) ;; *) cache_base="$HOME/.cache" ;; esac
+[[ "$cache_base" == /* ]] || fail_launcher '캐시에는 절대 경로가 필요합니다.'
+cache=$cache_base/meta-motion/bin/$version/$target
+binary=$cache/$exe
+mkdir -p "$cache" || fail_launcher "캐시 폴더를 만들 수 없습니다. $cache 쓰기 권한을 확인하세요."
+check_cooldown() {
+    [[ "$session" == 1 && -r "$cache/failed-at" ]] || return 0
+    read -r failed < "$cache/failed-at" || failed=
+    now=$(date +%s)
+    if [[ "$failed" =~ ^[0-9]{1,12}$ ]] && (( now >= failed && now - failed < 86400 )); then exit 0; fi
+}
+check_cooldown
+run_binary() {
+    if [[ "$session" == 1 ]]; then
+        run_error=$(mktemp "$cache/.run.XXXXXXXX") || fail_launcher '서체 설치 오류를 기록할 임시 파일을 만들 수 없습니다.'
+        if "$binary" "$@" >/dev/null 2>"$run_error"; then
+            rm -f "$cache/failed-at" "$cache/last-error.log"
+            exit 0
+        else
+            status=$?
+            message=$(tail -n 1 "$run_error")
+            fail_launcher "${message:-서체 설치 실패(종료 $status)}"
+        fi
+    fi
+    cleanup_launcher
+    trap - EXIT INT TERM
+    cd "$invocation_dir"
+    exec "$binary" "$@"
+}
+if [[ -x "$binary" && "$session" != 1 ]]; then run_binary "$@"; fi
+lock="$cache/install.lock"
+empty_attempts=0
+while ! mkdir "$lock" 2>/dev/null; do
+    owner=
+    if [[ -r "$lock/pid" ]]; then read -r owner < "$lock/pid" || owner=; fi
+    if [[ "$owner" =~ ^[0-9]+$ ]] && kill -0 "$owner" 2>/dev/null; then
+        # 다른 세션이나 일반 실행기가 받는 동안 세션 시작을 기다리게 하지 않는다.
+        if [[ "$session" == 1 ]]; then exit 0; fi
+        sleep 0.1
+        continue
+    fi
+    if [[ -z "$owner" && "$empty_attempts" -lt 10 ]]; then
+        empty_attempts=$((empty_attempts + 1))
+        sleep 0.1
+        continue
+    fi
+    # 강제 종료된 내려받기의 잠금은 한 프로세스만 회수한다.
+    if mkdir "$lock/reap" 2>/dev/null; then rm -rf "$lock"; fi
+    if [[ "$session" == 1 && -d "$lock" ]]; then exit 0; fi
+    sleep 0.1
+done
+lock_owned=1
+printf '%s\n' "$$" > "$lock/pid" || fail_launcher '내려받기 잠금의 프로세스 번호를 기록하지 못했습니다.'
+check_cooldown
+# 강제 종료 뒤 남은 미완성 압축 파일은 잠금 소유자만 정리한다.
+for interrupted in "$cache"/.install.*; do
+    if [[ -d "$interrupted" && ! -L "$interrupted" ]]; then rm -rf "$interrupted"; fi
+done
+# 잠금을 기다리는 동안 다른 실행기가 파일을 완성했을 수 있다.
+if [[ -x "$binary" ]]; then run_binary "$@"; fi
+tmp=$(mktemp -d "$cache/.install.XXXXXXXX") || fail_launcher '임시 폴더를 만들 수 없습니다.'
+archive=meta-motion-$target.$suffix
+base=https://github.com/hjsh200219/meta-motion/releases/download/v$version
+connect=8
+limit=90
+if [[ "$session" == 1 ]]; then connect=2; limit=3; fi
+fetch_release_file() {
+    (cd "$tmp" && curl -q --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
+        --connect-timeout "$connect" --max-time "$limit" --output "$tmp/$1" "$base/$1")
+}
+if command -v curl >/dev/null && fetch_release_file "$archive"; then
+    fetch_release_file SHA256SUMS || fail_launcher 'SHA256SUMS를 받을 수 없습니다. 연결과 릴리스 파일을 확인하세요.'
+    expected=$(awk -v file="$archive" '$2==file && NF==2 {print $1}' "$tmp/SHA256SUMS") || fail_launcher 'SHA256SUMS를 읽지 못했습니다.'
+    [[ "$expected" =~ ^[0-9a-fA-F]{64}$ ]] || fail_launcher 'SHA256SUMS에서 해당 파일의 고유한 해시를 찾을 수 없습니다.'
+    if command -v sha256sum >/dev/null; then
+        actual=$(sha256sum "$tmp/$archive") || fail_launcher '릴리스 파일의 SHA256을 계산하지 못했습니다.'
+    elif command -v shasum >/dev/null; then
+        actual=$(shasum -a 256 "$tmp/$archive") || fail_launcher '릴리스 파일의 SHA256을 계산하지 못했습니다.'
+    else
+        fail_launcher 'SHA256 확인에 필요한 sha256sum 또는 shasum을 설치하세요.'
+    fi
+    [[ "${actual%% *}" == "$expected" ]] || fail_launcher 'SHA256 불일치로 실행을 중단했습니다. 릴리스의 SHA256SUMS를 확인하세요.'
+    if [[ "$suffix" == zip ]]; then
+        unzip -p "$tmp/$archive" "$exe" >"$tmp/$exe" || fail_launcher 'Git Bash의 unzip과 릴리스 zip 파일을 확인하세요.'
+    else
+        tar -xzOf "$tmp/$archive" "$exe" >"$tmp/$exe" || fail_launcher '릴리스 압축 파일을 확인하세요.'
+    fi
+else
+    [[ "$session" != 1 ]] || fail_launcher "v$version 릴리스를 받지 못했습니다. 하루 뒤 다시 시도합니다."
+    if ! command -v cargo >/dev/null && [[ -x "$HOME/.cargo/bin/cargo" ]]; then export PATH="$HOME/.cargo/bin:$PATH"; fi
+    command -v cargo >/dev/null || fail_launcher "v$version 릴리스를 받지 못했고 cargo가 없습니다. GitHub 연결을 확인하거나 https://rustup.rs 에서 Rust를 설치하세요."
+    echo "meta-motion v$version 릴리스를 받지 못해 소스에서 빌드합니다." >&2
+    (cd "$root/cli" && CARGO_TARGET_DIR="$tmp/target" cargo build --release --locked -p meta-motion) >&2 ||
+        fail_launcher '빌드에 실패했습니다. Rust 업데이트와 빌드 도구를 확인하세요. https://rustup.rs'
+    mv "$tmp/target/release/$exe" "$tmp/$exe" || fail_launcher '빌드한 실행 파일을 찾지 못했습니다.'
+fi
+[[ -s "$tmp/$exe" ]] || fail_launcher '실행 파일이 비어 있습니다. 릴리스 파일을 확인하세요.'
+chmod 700 "$tmp/$exe" || fail_launcher '실행 파일의 권한을 설정하지 못했습니다.'
+mv -f "$tmp/$exe" "$binary" || fail_launcher '실행 파일을 캐시에 저장하지 못했습니다.'
+rm -f "$cache/failed-at" "$cache/last-error.log"
+# 첫 서체 설치까지 같은 잠금을 유지한다. 세션은 EXIT 트랩에서 해제한다.
+run_binary "$@"

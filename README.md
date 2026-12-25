@@ -1,11 +1,11 @@
 # meta-motion
 
 영상·쇼츠·인트로를 만들 때 장면마다 맞는 모션그래픽을 골라 주는 Claude Code 플러그인입니다.
-모션 922개를 같은 한국어 카드·같은 분류 16개로 한 목록에 모아 두고, 대본을 주면 장면별로 추천합니다.
+모션 1,248개를 같은 한국어 카드·같은 분류 16개로 한 목록에 모아 두고, 대본을 주면 장면별로 추천합니다.
 
 ```bash
-python3 skills/meta-motion/motion.py           # 인자 없이 → 사내 KB 모션 메뉴를 로컬 브라우저로 연다
-python3 skills/meta-motion/motion.py --local   # SSH 로 붙은 원격 컴퓨터에서 띄우고 내 PC 브라우저로 본다
+bin/meta-motion           # 인자 없이 → 사내 KB 모션 메뉴를 로컬 브라우저로 연다
+bin/meta-motion --local   # SSH 로 붙은 원격 컴퓨터에서 띄우고 내 PC 브라우저로 본다
 ```
 
 > 공개 repo입니다(2026-11-10 공개 전환). 수집 자료의 영상·프롬프트 저작권은 만든 사람에게 있습니다.
@@ -30,25 +30,29 @@ claude plugin install meta-motion@meta-motion
 
 | 필요한 것 | 어디에 | 없으면 |
 |---|---|---|
-| Python 3.9 이상(표준 라이브러리) | 전부 | 동작 안 함 |
+| Bash · curl · SHA256 도구(shasum 또는 sha256sum) · tar(Windows는 unzip) | 첫 실행과 버전 갱신 | 다운로드할 수 없으면 Rust와 빌드 도구로 소스에서 빌드 |
 | git(공개 repo라 GitHub 로그인·협업자 권한 불필요) | 설치 | `git ls-remote https://github.com/hjsh200219/meta-motion.git` 로 확인 |
 | Jev(TypeSafe) API 키 | `recommend`(대본 → 장면별 추천) · 색·서체 템플릿 고르기 | 그 둘만 안 됨(템플릿은 분위기 기본값) — [키 저장](#처음-한-번--키-저장) |
 | Fish Audio API 키 | `narrate`(장면별 내레이션 — 영상 기본값은 음성 있음) | 내레이션 없는 영상만 — [키 저장](#처음-한-번--키-저장) |
-| Node.js 18+ · ffmpeg | 영상 렌더(HyperFrames `npx`)·`narrate`·`registry-add`·자르기 | 카드 찾기·요청 문장은 그대로 됨 |
-| fontTools | 2MB 넘는 글꼴을 영상용으로 줄일 때 | `python3 -m pip install --user fonttools` |
+| Node.js 18+ · npx | HyperFrames 렌더·영역 검사·레지스트리 추가 | 카드 조회와 내레이션은 사용 가능 |
+| ffmpeg · ffprobe | 내레이션 합성·영상 자르기·렌더 뒤 검사 | 카드 검색과 글꼴 줄이기는 사용 가능 |
 | Tailscale | `--local`(내 PC 에서 화면 보기) | `--local` 만 안 됨 |
 
+카드 조회, 글꼴 설치·줄이기, 대본 정규화에는 별도 언어 런타임이 필요하지 않습니다. 지원 환경은 macOS 11 이상(Apple Silicon)·10.15 이상(Intel), Windows x64(Git Bash, VC++ 런타임 정적 링크), Linux x64(Ubuntu 22.04에서 빌드)입니다. 터미널 예시는 플러그인 폴더에서 실행합니다. 다른 폴더에서는 실행기의 전체 경로를 따옴표로 감싸세요.
+
+첫 실행 때 버전에 맞는 GitHub 릴리스와 SHA256SUMS를 받아 검사하고 `~/.cache/meta-motion/bin/<버전>/<대상>/`에 보관합니다. `XDG_CACHE_HOME`이 절대 경로이면 그 안에 보관합니다. 릴리스를 받을 수 없을 때만 [Rust](https://rustup.rs)로 로컬 빌드를 시도합니다. 검증 실패 시 실행을 중단합니다.
+
 - 업데이트: `claude plugin update meta-motion@meta-motion` → 떠 있는 세션은 `/reload-plugins`
-- 플러그인을 켜면 세션 시작 훅이 영상용 무료 서체(SIL OFL 21종)를 사용자 서체 폴더에 설치합니다(macOS `~/Library/Fonts` · Windows `%LOCALAPPDATA%\Microsoft\Windows\Fonts` + 사용자 서체 등록 · Linux `~/.local/share/fonts`, 관리자 권한 불필요).
+- 세션 시작 훅은 캐시가 없으면 짧게 다운로드만 시도합니다. 실패하면 마지막 오류 한 줄을 캐시 폴더의 `last-error.log`에 남기고 24시간 뒤 첫 세션에서 다시 시도합니다. 훅은 빌드하지 않습니다. 직접 실행하면 대기 시간 중에도 다운로드를 시도합니다. 실행 파일이 있으면 영상용 무료 서체(SIL OFL 21종)를 사용자 서체 폴더에 설치합니다(macOS `~/Library/Fonts` · Windows `%LOCALAPPDATA%\Microsoft\Windows\Fonts` + 사용자 서체 등록 · Linux `~/.local/share/fonts`, 관리자 권한 불필요).
 
 ## 처음 한 번 — 키 저장
 
 Claude Code 에서 `/meta-motion:setup`, 또는 터미널에서:
 
 ```bash
-python3 skills/meta-motion/motion.py setup              # Jev·Fish Audio 키를 차례로 입력(화면에 안 보임) → 확인 → 저장
-python3 skills/meta-motion/motion.py setup --check      # 어디서 읽는지만(값은 안 찍음) · --force 바꾸기 · --forget 지우기
-python3 skills/meta-motion/motion.py setup --only fish  # 하나만(jev · fish)
+bin/meta-motion setup              # Jev·Fish Audio 키를 차례로 입력(화면에 안 보임) → 확인 → 저장
+bin/meta-motion setup --check      # 어디서 읽는지만(값은 안 찍음) · --force 바꾸기 · --forget 지우기
+bin/meta-motion setup --only fish  # 하나만(jev · fish)
 ```
 
 | 키 | 쓰는 곳 | 확인 방법 | 발급 |
@@ -57,7 +61,7 @@ python3 skills/meta-motion/motion.py setup --only fish  # 하나만(jev · fish)
 | Fish Audio `FISH_AUDIO_API_KEY` | `narrate` 내레이션 | 잔액 조회(과금 없음 · 잔액도 보여 줌) | https://fish.audio → API Keys(API 크레딧은 웹 크레딧과 따로 충전) |
 
 - 저장 위치: macOS 키체인(서비스 `typesafe-jev`·`fish-audio`) · Windows 자격 증명 관리자 · 그 밖 `~/.config/<서비스>/key`(0600).
-- 읽는 순서: 환경변수 → 위 저장소 → `~/workspace/.env`. Jev 클라이언트는 repo 에 든 사본(`skills/meta-motion/jev.py`)을 씁니다.
+- 읽는 순서: 환경변수 → 위 저장소 → `~/workspace/.env`. Jev 클라이언트는 `cli/crates/meta-common`에 있습니다.
 - Fish 키는 선택입니다. 비워 두면 건너뛰고, 나중에 `--only fish` 로 넣을 수 있습니다.
 - **meta-slide 와 같은 저장소**라 한 번 저장하면 두 플러그인 모두 씁니다.
 - 키는 채팅에 붙여 넣지 마세요. Claude 가 실행하면 OS 입력 창이 뜹니다. SSH 로 붙어 있으면 창이 원격 화면에 뜨므로 그 SSH 터미널에서 직접 실행하세요.
@@ -67,11 +71,11 @@ python3 skills/meta-motion/motion.py setup --only fish  # 하나만(jev · fish)
 
 | 하고 싶은 일 | 이렇게 |
 |---|---|
-| 화면에서 모션 둘러보기 | `python3 skills/meta-motion/motion.py` (또는 `/meta-motion` 을 인자 없이) |
+| 화면에서 모션 둘러보기 | `bin/meta-motion` (또는 `/meta-motion` 을 인자 없이) |
 | 영상 만들기 | 「필첵 소개 쇼츠 만들어줘」 — 장면별 카드를 골라 만들고 쓴 카드 코드를 알려 줍니다 |
 | 요청 문장만 받기 | 「로고 인트로 프롬프트 줘」 · `/meta-motion:meta-motion 켄 번스` |
 | 세로·가로 지정 | `/meta-motion -v …` = 세로 9:16 · `/meta-motion -h …` = 가로 16:9 |
-| 대본에 맞는 모션 추천 | `python3 skills/meta-motion/motion.py recommend 대본.txt` |
+| 대본에 맞는 모션 추천 | `bin/meta-motion recommend 대본.txt` |
 
 영상에는 첫 장면 인트로와 마지막 장면 아웃트로가 항상 들어갑니다.
 
@@ -88,11 +92,12 @@ python3 skills/meta-motion/motion.py setup --only fish  # 하나만(jev · fish)
 
 ## 명령 모음
 
-`M=skills/meta-motion/motion.py` 기준입니다. 전체 사용법은 `python3 $M help`.
+`M=bin/meta-motion` 기준입니다. 전체 사용법은 `"$M" help`.
 
 | 명령 | 하는 일 |
 |---|---|
-| `python3 $M [--local]` | 로컬 화면 띄우기(`--local` 은 내 PC 브라우저용) |
+| `"$M" [--local]` | 로컬 화면 띄우기(`--local` 은 내 PC 브라우저용) |
+| `fonts list`, `fonts templates`, `fonts pick - --keyword`, `fonts history` | 서체 목록·템플릿·대본에 맞는 서체·이력 |
 | `setup [--check] [--only jev\|fish]` | 키 저장·확인 |
 | `narrate 대본.txt --out vo/ [--dry-run]` | 장면별 내레이션 → `track.wav` · `segments.json` · `--durs`(숫자는 한글 발음으로 · 캐시라 다시 돌리면 과금 0) |
 | `list [분류]` | 한 목록 — 모션 분류 16개, 이어서 표현 기법·색·서체 템플릿(`--cards` 면 요청 카드 152개만) |
@@ -114,9 +119,9 @@ python3 skills/meta-motion/motion.py setup --only fish  # 하나만(jev · fish)
 예:
 
 ```bash
-python3 $M search 자막
-python3 $M show I02 title=필첵 --ratio 세로 --color "민트와 흰색"
-python3 $M registry caption karaoke && python3 $M show caption-pill-karaoke -v
+"$M" search 자막
+"$M" show I02 title=필첵 --ratio 세로 --color "민트와 흰색"
+"$M" registry caption karaoke && "$M" show caption-pill-karaoke -v
 ```
 
 > `recommend` 는 대본 글이 api.typesafe.ai(Jev)로, `narrate` 는 대본 글이 api.fish.audio 로 나갑니다. 먼저 [키 저장](#처음-한-번--키-저장)을 한 번 하세요.
@@ -130,11 +135,11 @@ python3 $M registry caption karaoke && python3 $M show caption-pill-karaoke -v
 | HyperFrames 레지스트리 | 444 | heygen-com/hyperframes 공식 블록·컴포넌트(Apache-2.0). 출처 미확인 자산이 든 3개는 뺐음 | `data/hf_registry.json`, 한국어 카드 `hf_registry_ko.json`, 그림 `data/hf_thumb/` |
 | 애니메이션 스킬 | 419 | GitHub 모션 키트 9곳 — [claude-animation-skills](https://github.com/artemnovitckii/claude-animation-skills) 6(MIT) · [reelforge](https://github.com/gongnyang/reelforge) 조각 27(Apache-2.0) · [hyperframes-motion-library](https://github.com/nutllwhy/hyperframes-motion-library) 템플릿 27(MIT) · [saas-motion-kit](https://github.com/tugrawork-creator/saas-motion-kit) 전환 24(MIT) · [animated-diagrams-skill](https://github.com/omkamal/animated-diagrams-skill) 다이어그램 5(Apache-2.0) · [tegaki](https://github.com/gkurt/tegaki) 한글 손글씨(MIT) · [huashu-design](https://github.com/alchaincyf/huashu-design) 카메라 리그(MIT) · [product-launch-motion](https://github.com/AbubakrChan/product-launch-motion) 2(MIT) · [herk-edit-kit](https://github.com/nateherkai/herk-edit-kit) 스타일 카드 326(MIT + 사용 허락, 브랜드 색은 템플릿으로 바꿈). 출처마다 고정 커밋, 카드만 싣고 원본은 쓸 때 캐시로 받음 | `data/anim_skills.json`·`data/anim_herk_*.json`, 그림 `data/as_thumb/` |
 | 표현 기법 참고서 | 166 | [cokacmotion](https://github.com/kstost/cokacmotion)(MIT © 2026 kstost) — 기법 하나당 데모 하나. 목록만 싣고 노트·소스는 쓸 때 캐시로 받음 | `data/cokac.json` |
-| 색·서체 템플릿 | 18 | 조회 수 높은 국내 쇼츠·릴스 실측 조합 | `fonts.py`, 서체 `data/fonts/` |
+| 색·서체 템플릿 | 18 | 조회 수 높은 국내 쇼츠·릴스 실측 조합 | `bin/meta-motion fonts templates`, 서체 `data/fonts/` |
 | 색 조합 | 637 | 인스타그램 배색 릴스에서 읽은 2~3색 조합 — 템플릿 서체 위에 색만 바꾼다(`--mix`) | `data/color_mixes.json` |
 
-- 출처를 나누지 않습니다. 모션 922·기법 166·템플릿 18 을 `catalog.py` 가 같은 꼴의 항목(id·종류·분류·출처·라이선스·브랜드 흉내·크기)으로 맞춰 `list`·`search`·`show`·`recommend`·화면에서 한 목록으로 씁니다. 원본 자료 파일은 출처별로 그대로 두어 갱신·라이선스·KB 내보내기가 바뀌지 않습니다.
-- 대본 점검(`references/script-check.md`)·미술감독 채점(`references/art-director.md`)·`check.py` 는 [script-to-motion](https://github.com/kstost/script-to-motion)(MIT © 2026 kstost)에서 착안해 다시 썼습니다.
+- 출처를 나누지 않습니다. 모션 1,248·기법 166·템플릿 18 을 `catalog.rs` 가 같은 꼴의 항목(id·종류·분류·출처·라이선스·브랜드 흉내·크기)으로 맞춰 `list`·`search`·`show`·`recommend`·화면에서 한 목록으로 씁니다. 원본 자료 파일은 출처별로 그대로 두어 갱신·라이선스·KB 내보내기가 바뀌지 않습니다.
+- 대본 점검(`references/script-check.md`)·미술감독 채점(`references/art-director.md`)·`bin/meta-motion check` 는 [script-to-motion](https://github.com/kstost/script-to-motion)(MIT © 2026 kstost)에서 착안해 다시 썼습니다.
 - 실전 예시를 참고했으면 예시 id 와 만든 사람을 밝힙니다. 프롬프트 문장을 그대로 베끼지 않습니다.
 
 ## Claude Motion 과 합쳐 쓰기
@@ -142,31 +147,31 @@ python3 $M registry caption karaoke && python3 $M show caption-pill-karaoke -v
 - 렌더·MP4·내레이션: 단독 영상은 HyperFrames, 릴스 발행은 Playwright render(t)+ffmpeg
 - 검토: claude.ai «Motion» 필름에 렌더 클립을 장면마다 올려 긁어 보고 시각에 댓글을 답니다.
 - 맞는 카드가 없는 장면(추천 1위 적합도 0.5 미만)만 Motion 안에서 `kit.scene` 으로 그린 뒤 `data/motion_kit.js` 로 HyperFrames 하위 컴포지션에 옮깁니다.
-- 필름 기록: `python3 $M film rec.json --durs … --out film/` (상세는 SKILL.md 「Claude Motion 과 합쳐 쓰기」)
+- 필름 기록: `"$M" film rec.json --durs … --out film/` (상세는 SKILL.md 「Claude Motion 과 합쳐 쓰기」)
 
 ## Windows 에서 쓰기
 
-- 명령은 같고 `python3` 대신 `python`(또는 `py`)을 씁니다. 예: `python skills\meta-motion\motion.py search 자막`.
+- Git for Windows를 설치하고 Git Bash에서 `bash bin/meta-motion search 자막`을 실행하세요. PowerShell에서는 Git Bash의 `bash.exe`에 실행기 경로와 인자를 넘기세요.
 - 키는 Windows 자격 증명 관리자에 저장합니다(SSH 로 붙은 세션처럼 자격 증명 관리자를 못 쓰면 `%APPDATA%\typesafe-jev\key`).
-- 세션 시작 훅은 `python3` 가 없으면 `python` 으로 서체를 설치합니다. 콘솔 출력은 UTF-8 로 맞춥니다.
+- 세션 시작 훅도 Git Bash를 사용합니다. 사용자 서체 폴더에 복사한 서체는 HKCU에 등록합니다. 소스 빌드가 필요하면 Rust MSVC와 Visual Studio C++ 빌드 도구가 필요합니다.
 - `--local` 은 Windows 용 Tailscale(`C:\Program Files\Tailscale\tailscale.exe`)이 있으면 같게 동작합니다.
 
 ## 자료 다시 만들기
 
 | 무엇 | 스크립트 |
 |---|---|
-| 실전 예시 → 한국어 카드 | `build_pm_ko.py`(edb-p, 영어 8단어 연속 베끼기 검사) |
-| 요청 카드 샘플 애니메이션 | `build_card_anim.py` → 검사·목록 그림 `check_card_anim.mjs`(`data/anim/`) |
-| 레지스트리 | `build_hf.py` → `build_hf_ko.py` → `build_hf_thumbs.py` |
-| 예시 대표 그림·Artifact 용 영상 | `fetch_posters.py`, `fetch_posters.py --clips`(둘 다 git 제외) |
-| 사내 KB 페이지 | `export_kb.py <PillDocKb>/site/motion` |
-| 추천 품질 다시 재기 | `eval_recommend.py` |
-| 표현 기법 참고서 | `build_cokac.py` |
-| 애니메이션 스킬 그림 | `animskills.py thumbs [코드…]`(원본 미리보기에서 · reelforge 는 직접 렌더 · 카드는 원본을 읽고 손으로 고침) |
+| 실전 예시 → 한국어 카드 | `bin/meta-motion dev build_pm_ko`(edb-p, 영어 8단어 연속 베끼기 검사) |
+| 요청 카드 샘플 애니메이션 | `bin/meta-motion dev build_card_anim` → 검사·목록 그림 `check_card_anim.mjs`(`data/anim/`) |
+| 레지스트리 | `bin/meta-motion dev build_hf` → `bin/meta-motion dev build_hf_ko` → `bin/meta-motion dev build_hf_thumbs` |
+| 예시 대표 그림·Artifact 용 영상 | `bin/meta-motion dev fetch_posters`, `bin/meta-motion dev fetch_posters --clips`(둘 다 git 제외) |
+| 사내 KB 페이지 | `bin/meta-motion dev export_kb <PillDocKb>/site/motion` |
+| 추천 품질 다시 재기 | `bin/meta-motion dev eval_recommend` |
+| 표현 기법 참고서 | `bin/meta-motion dev build_cokac` |
+| 애니메이션 스킬 그림 | `bin/meta-motion dev animskills thumbs [코드…]`(원본 미리보기에서 · reelforge 는 직접 렌더 · 카드는 원본을 읽고 손으로 고침) |
 
-- 화면 정본은 `skills/meta-motion/preview.html` 하나입니다. KB 페이지와 로컬 화면은 `export_kb.py` 가 여기서 만듭니다.
+- 화면 정본은 `skills/meta-motion/preview.html` 하나입니다. KB 페이지와 로컬 화면은 `bin/meta-motion dev export_kb` 가 여기서 만듭니다.
 - Artifact 로 올릴 때는 `data/` 의 자료 파일과 `posters/` 를 페이지 옆에 함께 올립니다(Artifact CSP 가 외부 영상을 막음).
 - 제목·자막 줄 나눔에는 `skills/meta-motion/data/linebreak.js` 의 `KoLineBreak.apply(el)` 을 씁니다.
-- 테스트는 `skills/meta-motion` 에서 `(for t in test_*.py; do python3 "$t" || exit; done)` · `node test_motion_kit.mjs` · `node test_linebreak.mjs`
+- 테스트는 `cd cli && cargo test --workspace --locked`로 실행합니다. 브라우저용 시험과 차등 시험은 [이식 기록](docs/rust-port.md)에 정리했습니다.
 
 <sub>2026-10-14 이름 변경: 옛 `motion-prompt`(repo·플러그인·스킬·폴더) → `meta-motion`. 옛 GitHub 주소는 자동으로 이동합니다.</sub>

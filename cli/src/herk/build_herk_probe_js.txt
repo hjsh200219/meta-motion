@@ -1,0 +1,7 @@
+(arg) => { const [cid, at, want] = arg; const tl = (window.__timelines || {})[cid];
+  if (!tl) return { err: 'no timeline' };
+  const dur = tl.duration(); tl.seek(Math.min(at < 0 ? dur : at, dur), false);
+  const slots = {}; document.querySelectorAll('[data-slot]').forEach((el) => { const r = el.getBoundingClientRect();
+    slots[el.getAttribute('data-slot')] = { text: el.textContent.replace(/\s+/g, ' ').trim(), over: el.scrollWidth > el.clientWidth + 4 && getComputedStyle(el).overflow !== 'visible',
+      out: r.width > 0 && (r.left < -4 || r.right > innerWidth + 4 || r.top < -4 || r.bottom > innerHeight + 4) }; });
+  return { dur, slots }; }

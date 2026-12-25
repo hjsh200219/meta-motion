@@ -1,0 +1,10 @@
+herk-edit-kit 스타일 카드 406장(MIT + Herk Edit Kit Use Permission © 2026 Nate Herk) — 원본 두 스타일(종이 콜라주 해설·어두운 글로우)을
+meta-motion 색·서체 템플릿으로 바꿔 쓰는 도구. 원본 LICENSE 「Note on brand assets」대로 AIS(AI Automation Society) 브랜드 자산은 쓰지 않는다:
+  - 스타일 tokens.css 의 AIS 파랑(#37BDF8 · 55,189,248)과 카드 HTML 에 박힌 같은 색 리터럴 → 템플릿 강조색
+  - 서체(Fraunces·Archivo·Caveat·Plus Jakarta Sans·Inter, Google Fonts @import) → 템플릿 한글 서체(@font-face, 프로젝트 fonts/ 로 복사)
+  - 칸(data-slot) 글 → 사용자 값(카드 예시값은 한국어로 새로 지은 것 — 원본 자리표시자의 이름·계정·통계는 옮기지 않는다)
+  - 칸 밖에 브랜드 문구가 박힌 카드(SKIP)는 싣지 않는다
+원본은 싣지 않고 고정 커밋 캐시(~/.cache/meta-motion/herk-edit-kit, style-library 만 받는 부분 클론)에서 읽는다.
+실행: meta-motion dev build_herk sync                        캐시 맞추기(790MB repo 중 style-library·licenses 만)
+      meta-motion dev build_herk list                        카드 목록(registry.json)
+      meta-motion dev build_herk card <코드> --out <폴더> [--template <id>] [--mix <색 조합 id>] [k=값 …]   쓸 컴포지션 한 장(토큰·서체·칸 바꾼 HTML + fonts/)

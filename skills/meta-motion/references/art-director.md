@@ -1,6 +1,6 @@
 # 미술감독 채점 — 결함이 없는 것과 잘 만든 것은 다르다
 
-lint·check·`motion.py check` 를 통과해도 영상이 밋밋할 수 있다. 이 단계는 별도 에이전트가 렌더 장면을 보고 점수를 매기고, 약한 장면을 다시 만들게 한다.
+lint·check·`bin/meta-motion check` 를 통과해도 영상이 밋밋할 수 있다. 이 단계는 별도 에이전트가 렌더 장면을 보고 점수를 매기고, 약한 장면을 다시 만들게 한다.
 착안: script-to-motion `references/elevate.md` (https://github.com/kstost/script-to-motion, MIT © 2026 kstost). 기준은 이 스킬의 카드 「자세히」 사양과 템플릿에 맞췄다.
 
 ## 언제
@@ -10,7 +10,7 @@ lint·check·`motion.py check` 를 통과해도 영상이 밋밋할 수 있다. 
 
 ## 1. 감독에게 줄 그림
 
-먼저 `python3 motion.py verify <렌더.mp4> [-v|-h]` 로 빈 화면·멈춤·검은 처음끝·크기·길이·소리·음량을 잰다(`kit-rules.md` 6절). 오류가 있으면 감독에게 넘기기 전에 고친다.
+먼저 `bin/meta-motion verify <렌더.mp4> [-v|-h]` 로 빈 화면·멈춤·검은 처음끝·크기·길이·소리·음량을 잰다(`kit-rules.md` 6절). 오류가 있으면 감독에게 넘기기 전에 고친다.
 
 프레임마다 시각으로 이동해 찍은 정지 화면이다. 실제 렌더와 같은 그림이며, 대조 시트(`contact-sheet.jpg`, 장이 많으면 `contact-sheet-1.jpg`·`-2.jpg` 처럼 여러 장)가 함께 생긴다. `--composition` 에는 루트의 장면 host id(`data-composition-id`)를 준다. 세 명령은 2026-11-11 실제 세로 프로젝트 사본에서 돌려 확인했다. Gemini 설명은 끈다(`GEMINI_API_KEY=` 비움).
 
@@ -21,7 +21,7 @@ GEMINI_API_KEY= $HF snapshot <프로젝트> --composition <장면id> --frames 4 
 GEMINI_API_KEY= $HF snapshot <프로젝트> --range 7.0,8.4 --frames 6 -o <프로젝트>/review/r1/t-7.0      # 전환·카메라 이동
 ```
 
-함께 줄 것은 장면마다 쓴 카드 코드와 그 「자세히」 사양(`motion.py show` 출력), 템플릿 id 와 `palette`, `script.txt` 다. 코드·로그는 주지 않는다.
+함께 줄 것은 장면마다 쓴 카드 코드와 그 「자세히」 사양(`bin/meta-motion show` 출력), 템플릿 id 와 `palette`, `script.txt` 다. 코드·로그는 주지 않는다.
 2라운드부터는 이전 라운드 시트도 준다. 앞판과 비교하라는 것이 아니라, 같은 화면에 장식만 덧댔는지 보라는 것이다.
 
 ## 2. 채점 — 장면마다 세 축, 1~5점
@@ -61,8 +61,8 @@ GEMINI_API_KEY= $HF snapshot <프로젝트> --range 7.0,8.4 --frames 6 -o <프�
 
 ## 4. 다시 만들기와 반복
 
-- 약한 장면은 장식을 덧대지 말고 카드 사양에서 다시 짠다. 같은 화면에 층만 더한 라운드는 친 셈하지 않는다. 효과를 어떻게 짤지 모르겠으면 `motion.py technique <단어>`(cokacmotion)에서 기법을 찾는다. 기술만 가져온다.
-- 고친 뒤 lint·check·`motion.py check` 를 다시 통과시키고, 같은 snapshot 명령을 `review/r2/…` 로 다시 찍어 감독에게 다시 준다.
+- 약한 장면은 장식을 덧대지 말고 카드 사양에서 다시 짠다. 같은 화면에 층만 더한 라운드는 친 셈하지 않는다. 효과를 어떻게 짤지 모르겠으면 `bin/meta-motion technique <단어>`(cokacmotion)에서 기법을 찾는다. 기술만 가져온다.
+- 고친 뒤 lint·check·`bin/meta-motion check` 를 다시 통과시키고, 같은 snapshot 명령을 `review/r2/…` 로 다시 찍어 감독에게 다시 준다.
 - 모든 장면이 세 축 모두 4 이상이 되거나 3라운드가 되면 멈춘다. 렌더 비용 때문에 3라운드가 상한이다.
 - 보고에 장면별 점수를 처음 → 마지막으로 적고, 4에 못 미친 장면이 남았으면 이유를 적는다.
 - 감독 에이전트를 띄울 수 없으면 같은 기준으로 직접 채점하되 따로 적는 단계로 한다. 「설명할 수 있는 화면」이 좋은 화면인 것은 아니다.

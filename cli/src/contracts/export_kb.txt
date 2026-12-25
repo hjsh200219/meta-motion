@@ -1,0 +1,4 @@
+preview.html 을 사내 KB(kb.pilldoc.co.kr/motion/)용 페이지로 내보낸다 — preview.html 이 정본, 내보낸 파일은 고치지 않는다.
+KB 에는 외부 영상을 막는 CSP 가 없어 원본 영상·그림을 바로 쓴다(window.MOTION_MEDIA='origin'). 접근은 KB 로그인(kb 역할)이 막는다.
+실행: meta-motion dev export_kb <PillDocKb>/site/motion   → index.html + motion.json·prompt_motion.json·prompt_motion_ko.json·hf_registry.json·hf_registry_ko.json
+                                                     + anim_skills.json(+ anim_herk_*.json — --base-only 면 뺌) + anim/(요청 카드 샘플) + hf_thumb/(레지스트리 렌더 그림) + as_thumb/(애니메이션 스킬 그림)

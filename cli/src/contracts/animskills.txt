@@ -1,0 +1,9 @@
+애니메이션 스킬 — GitHub 모션 키트 여러 곳의 모션을 한국어 카드로 한 카탈로그에 싣는다(data/anim_skills.json · kits + items).
+- claude-animation-skills(MIT © 2026 Artem Novitckii) 6개(2026-11-13): 빠른 4개는 JSON 사양 → 원본 template.html → 1080x1920 영상 한 개,
+  엔진 2개(막대 인간·3D 만화)는 음성이 붙는 릴스 한 편짜리 작업.
+- 쇼츠 «10 GitHub Repos That Level Up HyperFrames Videos» 의 키트들(2026-11-22): reelforge 조각 · hyperframes-motion-library 템플릿 ·
+  tegaki 손글씨 · animated-diagrams-skill 다이어그램 · saas-motion-kit 전환 · huashu-design 카메라 리그 · product-launch-motion.
+카드는 손으로 쓴 한국어 사양이고, 원본 파일은 싣지 않고 쓸 때 고정 커밋 캐시 클론(~/.cache/meta-motion/<키트>)에서 읽는다 — 검토한 판만 쓰도록 커밋을 고정한다.
+항목: kit(출처 이름) · path(원본 repo 안 경로) · size([가로, 세로] 고정 또는 null 가변) · thumb(목록 그림 원천, null 이면 그림 없음) · notes(실측 주의).
+실행: meta-motion dev animskills sync [<키트>]   고정 커밋 캐시를 맞춘다(키트 생략 = 캐시를 쓰는 키트 전부)
+      meta-motion dev animskills thumbs [<코드>…]  목록 그림 data/as_thumb/<코드>.jpg 를 원본 그림·영상에서 다시 만든다(ffmpeg)

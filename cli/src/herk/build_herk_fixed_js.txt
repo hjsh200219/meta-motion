@@ -1,0 +1,1 @@
+<script>(function(m){var w=document.createTreeWalker(document.body,NodeFilter.SHOW_TEXT),ns=[];while(w.nextNode())ns.push(w.currentNode);ns.forEach(function(n){var t=n.nodeValue.trim(),p=n.parentElement;if(t&&Object.prototype.hasOwnProperty.call(m,t)&&p&&!p.closest("script,style,[data-slot]"))n.nodeValue=n.nodeValue.replace(t,m[t]);});})(%s);</script>

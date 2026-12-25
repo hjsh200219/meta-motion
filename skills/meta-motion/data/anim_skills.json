@@ -16,7 +16,7 @@
    "commit": "740bf70dc1f068734e054e922c0a602e50f69ebd",
    "base": "skills/reelforge/references/gallery",
    "cache": true,
-   "how": "원본 조각 {file} 을 프로젝트 compositions/ 에 복사해 data-slot 글만 바꾸고 host 에 data-composition-src 로 넣는다 — 타이밍·이징·흔들림은 그대로(원본 keep 규칙: 바꿔도 되는 것은 글·길이·강조색·데이터 값뿐). 렌더 전 python3 motion.py check",
+   "how": "원본 조각 {file} 을 프로젝트 compositions/ 에 복사해 data-slot 글만 바꾸고 host 에 data-composition-src 로 넣는다 — 타이밍·이징·흔들림은 그대로(원본 keep 규칙: 바꿔도 되는 것은 글·길이·강조색·데이터 값뿐). 렌더 전 meta-motion check",
    "fetched": "2026-11-22",
    "found_via": "https://www.youtube.com/shorts/Dx6c5isxnN0 (10 GitHub Repos That Level Up HyperFrames Videos · CookstarCode, 2026-09-29)"
   },

@@ -1,0 +1,42 @@
+[package]
+name = "meta-motion"
+version = "2.14.0"
+edition = "2024"
+publish = false
+
+[workspace]
+members = ["crates/meta-common"]
+default-members = [".", "crates/meta-common"]
+resolver = "3"
+
+[dependencies]
+meta-common = { path = "crates/meta-common" }
+anyhow = "1"
+serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
+serde = "1"
+regex = "1"
+fancy-regex = "0.16"
+indexmap = "2"
+sha2 = "0.10"
+chrono = "0.4"
+tempfile = "3"
+tungstenite = { version = "0.28", default-features = false, features = ["handshake"] }
+url = "2"
+html-escape = "0.2"
+unicode-general-category = "1"
+unicode-normalization = "0.1"
+skera = "0.9"
+write-fonts = { version = "0.55", features = ["read"], default-features = false }
+
+ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Registry", "Win32_Security"] }
+
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+strip = true

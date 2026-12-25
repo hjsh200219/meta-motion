@@ -1,6 +1,6 @@
 # 수치 규칙 — GitHub 모션 키트에서 가져온 것 (2026-11-22)
 
-쇼츠 «10 GitHub Repos That Level Up HyperFrames Videos»(https://www.youtube.com/shorts/Dx6c5isxnN0)가 소개한 키트를 읽고, meta-motion 에 없던 수치 규칙만 옮겼다. 코드는 옮기지 않았다(렌더 뒤 검사 `verify.py` 는 기준만 가져와 다시 썼다).
+쇼츠 «10 GitHub Repos That Level Up HyperFrames Videos»(https://www.youtube.com/shorts/Dx6c5isxnN0)가 소개한 키트를 읽고, meta-motion 에 없던 수치 규칙만 옮겼다. 코드는 옮기지 않았다(렌더 뒤 검사 `verify.rs` 는 기준만 가져와 다시 썼다).
 원본은 모두 MIT 또는 Apache-2.0 이고, 각 절 끝에 출처 파일을 적었다. 렌더러·버전이 달라 이 스킬(HyperFrames 0.8.162)에서 재현되지 않은 주장은 맨 끝 「옮기지 않은 것」에 적었다.
 
 ## 1. 화면 글 읽기 시간
@@ -109,7 +109,7 @@
   - `ffmpeg -af loudnorm=I=-14:TP=-1.5:LRA=11` 로 맞춘다.
   - 2패스 `linear=true` 는 새 트랜지언트에 물러서지 않아 클리핑이 날 수 있다.
   - `alimiter` 는 `level=disabled` 를 줘야 메이크업 게인으로 음량이 뜨지 않는다.
-  - `motion.py verify` 가 −18~−10 LUFS 밖, −1 dBTP 초과를 경고한다.
+  - `bin/meta-motion verify` 가 −18~−10 LUFS 밖, −1 dBTP 초과를 경고한다.
 - **효과음 파일**
   - 라이선스는 CC0·CC BY 만 쓴다. NC·ND·SA·「개인 사용」은 쓰지 않는다.
   - 파일마다 출처 페이지·읽은 날짜·크레딧 줄을 남긴다.
@@ -117,7 +117,7 @@
 
 출처: design-engineering `skills/design-engineering/references/sound/sound-from-motion.md`·`sound-motion-sync.md`·`sound-licensing.md` (MIT) · huashu-design `references/audio-design-rules.md` (MIT) · herk-edit-kit `docs/EDITING-PLAYBOOK.md` 「Music and sound effects」 (MIT) · product-launch-motion `legacy/references/07-sound.md`·`legacy/scripts/master.sh` (MIT) · saas-motion-kit `tools/deliver.sh` (MIT)
 
-## 6. 렌더 뒤 검사 — `motion.py verify <영상.mp4>`
+## 6. 렌더 뒤 검사 — `bin/meta-motion verify <영상.mp4>`
 
 - 렌더 전 검사(`check`)는 코드를 보고, `verify` 는 다 만든 파일을 본다. 미술감독 채점 전에 먼저 돌린다.
 - **오류**
@@ -155,9 +155,9 @@
   - 0.86, Pretendard 800, 150px 에서는 재현되지 않았다(2026-11-22 실측).
 - **CSS transition·`@keyframes` 금지**(huashu-design)
   - reelforge 는 반대로 씬 시작 뒤 CSS 숨쉬기를 쓰고, 0.8.162 에서 렌더된다. 금지 규칙으로 넣지 않았다.
-- **결정성(시계·난수 금지)** 은 `check.py` 에 이미 있다.
+- **결정성(시계·난수 금지)** 은 `check.rs` 에 이미 있다.
 - **herk-edit-kit 의 카드 406장**(Vox·Kallaway 스타일)은 2026-11-22 보류했다가 2026-11-23 사용자 결정으로 326장을 넣었다(핵심 자료를 칸으로 바꿀 수 없는 카드는 뺌).
-  - 두 스타일의 `tokens.css` 가 AIS 브랜드 색이라 LICENSE 「Note on brand assets」대로 브랜드 색·서체를 meta-motion 템플릿 것으로 바꿔 넣는다(`build_herk.py`).
+  - 두 스타일의 `tokens.css` 가 AIS 브랜드 색이라 LICENSE 「Note on brand assets」대로 브랜드 색·서체를 meta-motion 템플릿 것으로 바꿔 넣는다(`bin/meta-motion dev build_herk`).
   - 원본이 스스로 「렌더 QA 를 다 거치지 않은 초안」이라고 밝혔다 — 넣기 전에 카드마다 끝 화면 칸 글을 대조했고, 맞지 않은 카드는 뺐다(SKILL.md 「애니메이션 스킬」).
   - 무음 자르기·말실수 자르기 같은 편집 도구는 이 스킬(모션 카드) 범위 밖이다.
 - **openai/plugins 의 hyperframes 스킬**은 HeyGen 공식 스킬의 Codex 사본이다. 이 컴퓨터에 설치된 판(HeyGen 원본)과 해시가 달라 옛 판이므로 넣지 않았다.

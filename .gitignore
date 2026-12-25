@@ -3,3 +3,7 @@ __pycache__/
 .omc/
 skills/meta-motion/data/posters/
 skills/meta-motion/data/clips/
+
+/cli/target/
+/.port/
+/.omx/

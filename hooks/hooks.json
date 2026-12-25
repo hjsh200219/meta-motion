@@ -6,8 +6,9 @@
         "hooks": [
           {
             "type": "command",
-            "command": "F=\"${CLAUDE_PLUGIN_ROOT}/skills/meta-motion/fonts.py\"; { python3 -I \"$F\" install || python -I \"$F\" install; } >/dev/null 2>&1 || true",
-            "timeout": 30
+            "async": true,
+            "command": "META_MOTION_SESSION_START=1 /bin/bash -p \"${CLAUDE_PLUGIN_ROOT}/bin/meta-motion\" fonts install </dev/null >/dev/null 2>&1 || true",
+            "timeout": 12
           }
         ]
       }

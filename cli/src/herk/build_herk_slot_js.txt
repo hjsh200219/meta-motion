@@ -1,0 +1,28 @@
+<script>/* meta-motion: 칸(data-slot) 글 바꾸기 — 카드 스크립트보다 먼저 돈다. *글* 은 강조(<em>), 줄바꿈은 \n.
+구조 있는 칸은 구조를 살린다: 단어 span(.word) · 줄 div(.line) · 같은 꼴 여러 개(.tag, 쉼표로 나눔) · 짧은 꼬리 장식(: . /5) · 감싼 요소 하나(mark 등) */
+(function(){var V=%s;
+function esc(s){return String(s).replace(/[&<>"]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]})}
+function fmt(s){return esc(s).replace(/\*([^*]+)\*/g,'<em>$1</em>').replace(/\n/g,'<br>')}
+function fill(el,v){v=String(v);if(v==='')return;  /* 비운 그림 칸은 원본(그림 무늬 등)을 그대로 둔다 */
+ if(v==='__clear__'){el.innerHTML='';el.style.visibility='hidden';return}  /* 안 준 선택 글 칸은 비우고 숨긴다 — 원본 영어 자리표시자가 남지 않게 */
+ if(el.tagName==='IMG'){el.src=v;return}
+ if(/\.(png|jpe?g|webp|gif|svg)$/i.test(v)&&!el.textContent.trim()){el.style.backgroundImage='url("'+v+'")';el.style.backgroundSize='cover';el.style.backgroundPosition='center';return}
+var ks=[].slice.call(el.children).filter(function(k){return !/^(EM|BR)$/.test(k.tagName)});
+ if(!ks.length){el.innerHTML=fmt(v);return}
+ var c0=ks[0].className||'';
+ var ids=ks.map(function(k){return k.id});
+ function fit(xs){if(ids[0]&&xs.length>ids.length){xs=xs.slice(0,ids.length-1).concat([xs.slice(ids.length-1).join(' ')])}return xs}  /* 카드 타임라인이 id 목록으로 움직이면 원래 개수를 넘지 않게 — 남는 것은 마지막에 합친다 */
+ function idOf(i){return ids[i]?' id="'+ids[i]+'"':''}
+ function inner(k,h){var c=k&&k.children.length===1&&!/^(EM|BR)$/.test(k.children[0].tagName)?k.children[0]:null;  /* .line>.line-inner 처럼 안쪽 감싸개가 있으면 살린다 */
+   return c?'<'+c.tagName.toLowerCase()+(c.className?' class="'+c.className+'"':'')+'>'+h+'</'+c.tagName.toLowerCase()+'>':h}
+ if(/\bword\b/.test(c0)){el.innerHTML=fit(v.match(/\*[^*]+\*\S*|\S+/g)||[]).map(function(w,i){var a=/^\*([^*]+)\*(.*)$/.exec(w);  /* *두 배*로 → 강조 한 덩어리(조사가 떨어지지 않게) */
+   return '<span class="word'+(a?' accent':'')+'"'+idOf(i)+'>'+inner(ks[i],esc(a?a[1]+a[2]:w))+'</span>'}).join(' ');return}
+ if(/\bline\b/.test(c0)){el.innerHTML=fit(v.split('\n')).map(function(l,i){var k=ks[Math.min(i,ks.length-1)];return '<'+k.tagName.toLowerCase()+' class="line line-'+(i+1)+'"'+idOf(i)+'>'+inner(k,fmt(l))+'</'+k.tagName.toLowerCase()+'>'}).join('');return}
+ if(ks.length>1&&ks.every(function(k){return k.className===c0})){var tp=ks[0];el.innerHTML='';
+   v.split(/\s*[,·]\s*/).forEach(function(p){var k=tp.cloneNode(false);k.innerHTML=fmt(p);el.appendChild(k)});return}
+ if(ks.length===1&&ks[0].textContent.trim().length<=3){var tn=[].slice.call(el.childNodes).filter(function(n){return n.nodeType===3&&n.textContent.trim()})[0];
+   if(tn)tn.textContent=v;else el.insertBefore(document.createTextNode(v),el.firstChild);return}
+ ks[0].innerHTML=fmt(v);[].slice.call(el.childNodes).forEach(function(n){if(n.nodeType===3)n.textContent=''})}
+Object.keys(V).forEach(function(k){if(k[0]!=='@')return;var m=/^@([\w-]+)(?:#(\d+))?$/.exec(k);if(!m)return;
+ var els=document.querySelectorAll('['+m[1]+']');[].slice.call(els).forEach(function(el,i){if(m[2]==null||+m[2]===i)el.setAttribute(m[1],V[k])})});
+document.querySelectorAll('[data-slot]').forEach(function(el){var v=V[el.getAttribute('data-slot')];if(v!=null)fill(el,v)});})();</script>
